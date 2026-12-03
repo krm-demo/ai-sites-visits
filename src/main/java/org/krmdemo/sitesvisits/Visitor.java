@@ -19,14 +19,15 @@ import java.util.Map;
  * @param browser browser family
  * @param lang    page language sent by the beacon (up to 5 characters), or "-"
  * @param version version of the site the page belongs to, sent by the beacon (up to 40 characters), or "-"
+ * @param page    path of the page ({@code /fft.en.html}, {@code /} for the home page; up to 120 characters), or "-"
  * @param lat     approximate latitude (3 decimals), or null
  * @param lon     approximate longitude (3 decimals), or null
  */
 public record Visitor(String country, String region, String city, String device, String os, String browser,
-                      String lang, String version, Double lat, Double lon) {
+                      String lang, String version, String page, Double lat, Double lon) {
 
     /** Number of parts in the sort key. */
-    public static final int PARTS = 8;
+    public static final int PARTS = 9;
 
     /** Separator of the parts of the sort key; removed from every part. */
     public static final String SEP = "|";
@@ -61,8 +62,9 @@ public record Visitor(String country, String region, String city, String device,
      * @param headers request headers, names in lower case
      * @param lang    the {@code l} query parameter (page language), may be null
      * @param version the {@code v} query parameter (site version), may be null
+     * @param page    the {@code p} query parameter (page path), may be null
      */
-    public static Visitor of(Map<String, String> headers, String lang, String version) {
+    public static Visitor of(Map<String, String> headers, String lang, String version, String page) {
         String ua = headers.getOrDefault("user-agent", "").toLowerCase(Locale.ROOT);
         return new Visitor(
             clean(headers.get("cloudfront-viewer-country"), 2),
@@ -71,13 +73,33 @@ public record Visitor(String country, String region, String city, String device,
             device(headers), pick(ua, OS), pick(ua, BROWSERS),
             clean(lang, 5),
             clean(version, 40),
+            page(page),
             coordinate(headers.get("cloudfront-viewer-latitude")),
             coordinate(headers.get("cloudfront-viewer-longitude")));
     }
 
-    /** Sort key of this visitor's daily counter: {@code country|region|city|device|os|browser|lang|version}. */
+    /** Sort key of this visitor's daily counter: {@code country|region|city|device|os|browser|lang|version|page}. */
     public String sortKey() {
-        return String.join(SEP, country, region, city, device, os, browser, lang, version);
+        return String.join(SEP, country, region, city, device, os, browser, lang, version, page);
+    }
+
+    /**
+     * The page path as counted: decoded, without query and fragment, starting with "/", "index.html" dropped
+     * (so {@code /}, {@code /index.html} and {@code /?x=1} are one page), at most 120 characters.
+     */
+    static String page(String path) {
+        String p = clean(path, 400);
+        if (p.equals("-")) {
+            return p;
+        }
+        p = p.replaceFirst("[?#].*$", "");
+        if (!p.startsWith("/")) {
+            p = "/" + p;
+        }
+        if (p.endsWith("/index.html")) {
+            p = p.substring(0, p.length() - "index.html".length());
+        }
+        return p.length() > 120 ? p.substring(0, 120) : p;
     }
 
     /** Splits a sort key back into its {@value #PARTS} parts (missing parts are "-"). */

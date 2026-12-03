@@ -2,7 +2,7 @@
 
 A shared, privacy-friendly **visits API for static sites**: one AWS Lambda (Java 21) and one DynamoDB table serve any
 number of sites. A site includes one script tag and gets page-view counts by day, country, city, device, system,
-browser, language and **site version** — **no cookies, no IP addresses stored**.
+browser, language, **page** and **site version** — **no cookies, no IP addresses stored**.
 
 Used by [krm-demo.org](https://krm-demo.org) ([sources](https://github.com/krm-demo/krm-demo-org-site)) and
 [facade-service-pro.com](https://facade-service-pro.com) ([sources](https://github.com/facade-service-pro/website)).
@@ -34,11 +34,11 @@ One table, two kinds of items:
 | Item | `pk` | `sk` | Attributes |
 |---|---|---|---|
 | Site (registry) | `SITE` | site id, e.g. `krm-demo.org` | `origins` (string set), `zone` (IANA time zone) |
-| Daily counter | `<site id>#<yyyy-mm-dd>` | `country\|region\|city\|device\|os\|browser\|lang\|version` | `n` (count), `lat`, `lon` (3 decimals) |
+| Daily counter | `<site id>#<yyyy-mm-dd>` | `country\|region\|city\|device\|os\|browser\|lang\|version\|page` | `n` (count), `lat`, `lon` (3 decimals) |
 
 DynamoDB has no columns: an *item* is a set of named *attributes*, and only the key attributes (`pk` = partition key,
 `sk` = sort key) are fixed by the table. A site is just a key: adding one is a registry item, no code and no deploy.
-The Lambda re-reads the registry every 5 minutes. Counters written without a version read as version `"-"`.
+The Lambda re-reads the registry every 5 minutes. Counters written before versions or pages were counted read them as `"-"`.
 
 ## API
 
@@ -85,10 +85,10 @@ ignored so a newer beacon works with an older API. `/visits.js` and `/health` ig
 ```json
 {"site":"krm-demo.org","zone":"America/New_York","today":"2026-12-03","days":7,
  "rows":[{"day":"2026-12-03","country":"ES","region":"Madrid","city":"Madrid","device":"desktop",
-          "os":"macOS","browser":"Chrome","lang":"ru","version":"v0.4.0.7","n":2,"lat":40.417,"lon":-3.704}]}
+          "os":"macOS","browser":"Chrome","lang":"ru","version":"v0.4.0.7","page":"/fft.ru.html","n":2,"lat":40.417,"lon":-3.704}]}
 ```
 
-`n` counts page views. Fields that CloudFront could not tell are `"-"` (or `null` for coordinates).
+`n` counts page views. `page` is the path without query and fragment; `/index.html` and `/` are the same page, so a site can group its rows by article. Fields that CloudFront could not tell are `"-"` (or `null` for coordinates).
 
 ## Code
 

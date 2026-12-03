@@ -135,7 +135,7 @@ public final class VisitsApi {
             return new Response(204, Map.of("cache-control", "no-store"), "");
         }
         Site s = site.get();
-        Visitor v = Visitor.of(headers, query.get("l"), query.get("v"));
+        Visitor v = Visitor.of(headers, query.get("l"), query.get("v"), query.get("p"));
         store.increment(s.dayKey(s.today(clock.get())), v.sortKey(), v.lat(), v.lon());
         return new Response(204, Map.of("cache-control", "no-store"), "");
     }
@@ -192,6 +192,7 @@ public final class VisitsApi {
             row.put("browser", p[5]);
             row.put("lang", p[6]);
             row.put("version", p[7]);
+            row.put("page", p[8]);
             row.put("n", r.n());
             row.put("lat", r.lat());
             row.put("lon", r.lon());
@@ -268,7 +269,7 @@ public final class VisitsApi {
             path("/stats", Map.of(
                     "days", "1-" + MAX_DAYS + ", default " + DEFAULT_DAYS,
                     "site", "site id, only without a registered Origin (reading by hand)"),
-                "{site, zone, today, days, rows:[{day, country, region, city, device, os, browser, lang, version, n, lat, lon}]}"),
+                "{site, zone, today, days, rows:[{day, country, region, city, device, os, browser, lang, version, page, n, lat, lon}]}"),
             path("/health", Map.of(), "ok"),
             path("/help", Map.of(), "this answer")));
         help.put("prefix", "every path also works under /api");

@@ -16,12 +16,13 @@ class VisitorAndJsonTest {
     @Test
     void browsersAndSystems() {
         assertEquals("Edge", Visitor.of(Map.of("user-agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36 Edg/131.0"), null, null).browser());
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36 Edg/131.0"), null, null, null).browser());
         Visitor iphone = Visitor.of(Map.of("user-agent",
             "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Version/18.1 Mobile Safari/604.1",
-            "cloudfront-is-mobile-viewer", "true"), "uk", null);
+            "cloudfront-is-mobile-viewer", "true"), "uk", null, "/fft.ru.html?utm=x");
         assertEquals("iOS|Safari|mobile|uk", iphone.os() + "|" + iphone.browser() + "|" + iphone.device() + "|" + iphone.lang());
-        assertEquals("Android", Visitor.of(Map.of("user-agent", "Mozilla/5.0 (Linux; Android 15) Chrome/131"), null, null).os());
+        assertEquals("/fft.ru.html", iphone.page());
+        assertEquals("Android", Visitor.of(Map.of("user-agent", "Mozilla/5.0 (Linux; Android 15) Chrome/131"), null, null, null).os());
     }
 
     @Test
@@ -39,9 +40,23 @@ class VisitorAndJsonTest {
         assertEquals("-", Visitor.clean("  ", 60));
         assertEquals("abcde", Visitor.clean("abcdefgh", 5));
         // Rows written before versions were counted have seven parts: their version reads as "-".
-        assertArrayEquals(new String[]{"UA", "-", "Kharkiv", "-", "-", "-", "-", "-"}, Visitor.parts("UA||Kharkiv"));
+        assertArrayEquals(new String[]{"UA", "-", "Kharkiv", "-", "-", "-", "-", "-", "-"}, Visitor.parts("UA||Kharkiv"));
         assertEquals("-", Visitor.parts("UA|Kharkiv|Kharkiv|mobile|iOS|Safari|uk")[7]);
-        assertEquals(8, Arrays.stream(Visitor.parts("a|b|c|d|e|f|g|h|i")).count());
+        assertEquals("-", Visitor.parts("UA|Kharkiv|Kharkiv|mobile|iOS|Safari|uk|v1")[8], "rows from before pages were counted");
+        assertEquals(9, Arrays.stream(Visitor.parts("a|b|c|d|e|f|g|h|i|j")).count());
+    }
+
+    @Test
+    void pages() {
+        assertEquals("-", Visitor.page(null));
+        assertEquals("-", Visitor.page("  "));
+        assertEquals("/", Visitor.page("/"));
+        assertEquals("/", Visitor.page("/index.html"));
+        assertEquals("/", Visitor.page("/?x=1#top"));
+        assertEquals("/docs/", Visitor.page("docs/index.html"));
+        assertEquals("/a b.html", Visitor.page("/a%20b.html"));
+        assertEquals("/x y", Visitor.page("/x|y"));
+        assertEquals(120, Visitor.page("/" + "a".repeat(300)).length());
     }
 
     @Test

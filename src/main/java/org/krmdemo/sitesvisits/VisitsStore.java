@@ -9,7 +9,7 @@ import java.util.List;
  * <p>Table layout (one table for all sites):
  * <ul>
  *   <li>registry: {@code pk = "SITE"}, {@code sk = <site id>}, {@code origins} (string set), {@code zone};</li>
- *   <li>counters: {@code pk = "<site id>#<yyyy-mm-dd>"}, {@code sk = "country|region|city|device|os|browser|lang|version"},
+ *   <li>counters: {@code pk = "<site id>#<yyyy-mm-dd>"}, {@code sk = "country|region|city|device|os|browser|lang|version|page"},
  *       {@code n} (number), {@code lat}, {@code lon}.</li>
  * </ul>
  */

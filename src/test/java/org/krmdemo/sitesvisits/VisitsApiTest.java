@@ -50,11 +50,11 @@ class VisitsApiTest {
 
     @Test
     void hitCountsForTheSiteOfTheOriginInItsOwnTimeZone() {
-        var r = api.handle("GET", "/hit", browser("https://www.facade-service-pro.com"), Map.of("l", "es", "v", "2026-12-03 08:10"));
+        var r = api.handle("GET", "/hit", browser("https://www.facade-service-pro.com"), Map.of("l", "es", "v", "2026-12-03 08:10", "p", "/es/index.html"));
         assertEquals(204, r.status());
         assertEquals("https://www.facade-service-pro.com", r.headers().get("access-control-allow-origin"));
         var row = store.rows("facade-service-pro.com#2026-12-04").get(0);
-        assertEquals("ES|Madrid|Madrid|desktop|macOS|Chrome|es|2026-12-03 08:10", row.sortKey());
+        assertEquals("ES|Madrid|Madrid|desktop|macOS|Chrome|es|2026-12-03 08:10|/es/", row.sortKey());
         assertEquals(1, row.n());
         assertEquals(40.417, row.lat());
 
@@ -80,8 +80,8 @@ class VisitsApiTest {
 
     @Test
     void statsReturnsTheRowsOfTheAskingSite() {
-        api.handle("GET", "/hit", browser("https://krm-demo.org"), Map.of("l", "ru", "v", "v0.4.0.7"));
-        api.handle("GET", "/hit", browser("https://krm-demo.org"), Map.of("l", "ru", "v", "v0.4.0.7"));
+        api.handle("GET", "/hit", browser("https://krm-demo.org"), Map.of("l", "ru", "v", "v0.4.0.7", "p", "/fft.ru.html"));
+        api.handle("GET", "/hit", browser("https://krm-demo.org"), Map.of("l", "ru", "v", "v0.4.0.7", "p", "/fft.ru.html"));
         api.handle("GET", "/hit", browser("https://krm-demo.org"), Map.of("l", "ru"));
         api.handle("GET", "/hit", browser("https://facade-service-pro.com"), Map.of("l", "es"));
 
@@ -89,8 +89,8 @@ class VisitsApiTest {
         assertEquals(200, r.status());
         assertTrue(r.body().startsWith("{\"site\":\"krm-demo.org\",\"zone\":\"America/New_York\",\"today\":\"2026-12-03\",\"days\":7"),
             r.body());
-        assertTrue(r.body().contains("\"lang\":\"ru\",\"version\":\"v0.4.0.7\",\"n\":2,\"lat\":40.417,\"lon\":-3.704"), r.body());
-        assertTrue(r.body().contains("\"lang\":\"ru\",\"version\":\"-\",\"n\":1"), "page views without a version");
+        assertTrue(r.body().contains("\"lang\":\"ru\",\"version\":\"v0.4.0.7\",\"page\":\"/fft.ru.html\",\"n\":2,\"lat\":40.417,\"lon\":-3.704"), r.body());
+        assertTrue(r.body().contains("\"lang\":\"ru\",\"version\":\"-\",\"page\":\"-\",\"n\":1"), "page views without a version");
         assertFalse(r.body().contains("\"lang\":\"es\""), "no rows of the other site");
     }
 
