@@ -149,6 +149,8 @@ class VisitsApiTest {
             assertEquals(200, r.status(), path);
             assertTrue(r.body().contains("\"path\":\"GET /stats\""), r.body());
             assertTrue(r.body().contains("\"days\":\"1-92, default 30\""), r.body());
+            assertTrue(r.body().contains("\"403\":\"a method other than GET, HEAD, OPTIONS: refused by CloudFront"), r.body());
+            assertFalse(r.body().contains("405"), "405 never reaches callers behind CloudFront");
         }
     }
 

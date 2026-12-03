@@ -32,7 +32,8 @@ import java.util.function.Supplier;
  *   <li>{@code GET /help} (also {@code /}) — this list as JSON.</li>
  * </ul>
  * The same paths also work with an {@code /api} prefix. Errors are JSON: {@code {"error":"...","help":"/help"}}
- * with 400 (wrong or unknown parameter), 404, 405 or 500. {@code /hit} always answers 204: the beacon never reads it.
+ * with 400 (wrong or unknown parameter), 404, 405 or 500; behind CloudFront a method other than GET, HEAD, OPTIONS
+ * never gets here (CloudFront answers 403). {@code /hit} always answers 204: the beacon never reads it.
  */
 public final class VisitsApi {
 
@@ -271,7 +272,14 @@ public final class VisitsApi {
             path("/health", Map.of(), "ok"),
             path("/help", Map.of(), "this answer")));
         help.put("prefix", "every path also works under /api");
-        help.put("errors", "{\"error\":\"...\",\"help\":\"/help\"} with 400, 404, 405 or 500");
+        Map<String, Object> errors = new LinkedHashMap<>();
+        errors.put("format", "{\"error\":\"MESSAGE\",\"help\":\"/help\"}");
+        errors.put("400", "/stats: days not 1-" + MAX_DAYS + ", an unknown parameter, no site, or a site other than the Origin's");
+        errors.put("403", "a method other than GET, HEAD, OPTIONS: refused by CloudFront (HTML page, not JSON)");
+        errors.put("404", "unknown path; /stats for an unknown site or an unregistered Origin");
+        errors.put("500", "failure inside (e.g. DynamoDB); details only in the log");
+        errors.put("/hit", "always 204, whatever its parameters");
+        help.put("errors", errors);
         return help;
     }
 
