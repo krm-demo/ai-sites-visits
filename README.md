@@ -50,6 +50,35 @@ Base URL: `https://visits.krm-demo.org` (the same paths also work under `/api/..
 | `GET /hit?l=<lang>&v=<version>&p=<path>` | Counts one page view for the site of the `Origin` header. Always `204`. |
 | `GET /stats?days=N` | `N` = 1–92 (default 30). Rows of the site of the `Origin` header; without `Origin`, `?site=<id>` (for reading by hand). |
 | `GET /health` | `ok` |
+| `GET /help` (also `/`) | The paths, their parameters and answers, as JSON |
+
+### Headers the API reads
+
+| Header | Set by | Used for |
+|---|---|---|
+| `Origin` | the browser, on every `fetch` from a page to another domain (e.g. `https://krm-demo.org`) | **which site** `/hit` counts and `/stats` reads; whether `Access-Control-Allow-Origin` is sent back |
+| `User-Agent` | the browser | system, browser, robots (not counted) |
+| `CloudFront-Viewer-Country`, `-Country-Region-Name`, `-City`, `-Latitude`, `-Longitude` | CloudFront of `visits.krm-demo.org` | place |
+| `CloudFront-Is-Mobile-Viewer`, `-Tablet-Viewer`, `-SmartTV-Viewer` | CloudFront | device |
+
+`Origin` is the site parameter of the API: page scripts cannot change it, so a page on one site cannot count visits
+for another, and `/hit` has no `site` parameter at all. Origins are matched exactly against the registry
+(`https://krm-demo.org` and `https://www.krm-demo.org` are different origins; register both if both serve pages).
+A browser sends no `Origin` when a URL is typed in the address bar, hence `?site=<id>` for reading `/stats` by hand.
+Tools such as `curl` can send any `Origin` (`curl -H 'Origin: https://krm-demo.org' ...`): it identifies the site for
+browsers, it is not a password, and the numbers are public anyway.
+
+Errors are JSON, e.g. `{"error":"days must be a whole number from 1 to 92, got: 500","help":"/help"}`:
+
+| Status | When |
+|---|---|
+| `400` | `/stats`: `days` not 1–92, an unknown parameter, no site (no registered `Origin` and no `site`), or a `site` other than the `Origin`'s |
+| `404` | Unknown path; `/stats` for an unknown `site` or an unregistered `Origin` |
+| `405` | A method other than `GET`, `HEAD`, `OPTIONS` (header `Allow` lists them) |
+| `500` | Anything failing inside (e.g. DynamoDB); details go to the Lambda log only |
+
+`/hit` always answers `204`, whatever its parameters: the beacon never reads the answer, and unknown parameters are
+ignored so a newer beacon works with an older API. `/visits.js` and `/health` ignore query strings (cache-busters).
 
 `/stats` answer (`Access-Control-Allow-Origin` is set for registered origins only):
 

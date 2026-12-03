@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -102,19 +103,88 @@ class VisitsApiTest {
     }
 
     @Test
-    void daysAreLimited() {
-        assertEquals(1, VisitsApi.days("0"));
-        assertEquals(92, VisitsApi.days("1000"));
-        assertEquals(30, VisitsApi.days("x"));
+    void daysMustBeInRange() {
         assertEquals(30, VisitsApi.days(null));
+        assertEquals(1, VisitsApi.days("1"));
+        assertEquals(92, VisitsApi.days(" 92 "));
+        for (String bad : new String[] {"0", "93", "1000", "-1", "x", "", "7.5"}) {
+            var r = api.handle("GET", "/stats", Map.of(), Map.of("site", "krm-demo.org", "days", bad));
+            assertEquals(400, r.status(), bad);
+            assertTrue(r.body().startsWith("{\"error\":\"days must be a whole number from 1 to 92"), r.body());
+            assertTrue(r.body().endsWith(",\"help\":\"/help\"}"), r.body());
+        }
+    }
+
+    @Test
+    void statsRefusesUnknownParametersAndUnclearSites() {
+        var r = api.handle("GET", "/stats", Map.of("origin", "https://krm-demo.org"), Map.of("day", "7", "x", "1"));
+        assertEquals(400, r.status());
+        assertTrue(r.body().contains("unknown parameter(s): day, x"), r.body());
+        assertEquals("https://krm-demo.org", r.headers().get("access-control-allow-origin"), "the page can read the error");
+
+        r = api.handle("GET", "/stats", Map.of("origin", "https://krm-demo.org"), Map.of("site", "facade-service-pro.com"));
+        assertEquals(400, r.status(), "the query cannot read another site's numbers either");
+        assertEquals(200, api.handle("GET", "/stats", Map.of("origin", "https://krm-demo.org"),
+            Map.of("site", "krm-demo.org")).status());
+
+        r = api.handle("GET", "/stats", Map.of(), Map.of());
+        assertEquals(400, r.status());
+        assertTrue(r.body().contains("?site=SITE_ID"), r.body());
+
+        r = api.handle("GET", "/stats", Map.of("origin", "https://krm-demo.github.io"), Map.of());
+        assertEquals(404, r.status());
+        assertTrue(r.body().contains("origin not registered: https://krm-demo.github.io"), r.body());
+    }
+
+    @Test
+    void hitNeverFailsOnParameters() {
+        var r = api.handle("GET", "/hit", browser("https://krm-demo.org"), Map.of("zzz", "1", "l", "x".repeat(500)));
+        assertEquals(204, r.status());
+    }
+
+    @Test
+    void helpDescribesTheApi() {
+        for (String path : new String[] {"/help", "/", "/api/help", "/api"}) {
+            var r = api.handle("GET", path, Map.of(), Map.of());
+            assertEquals(200, r.status(), path);
+            assertTrue(r.body().contains("\"path\":\"GET /stats\""), r.body());
+            assertTrue(r.body().contains("\"days\":\"1-92, default 30\""), r.body());
+        }
     }
 
     @Test
     void beaconHealthAndUnknownPaths() {
         assertTrue(api.handle("GET", "/visits.js", Map.of(), Map.of()).body().contains("/hit?l="));
-        assertEquals("ok", api.handle("GET", "/health", Map.of(), Map.of()).body());
-        assertEquals(404, api.handle("GET", "/nothing", Map.of(), Map.of()).status());
-        assertEquals(405, api.handle("POST", "/hit", Map.of(), Map.of()).status());
+        assertEquals("ok", api.handle("GET", "/health", Map.of(), Map.of("cache", "bust")).body());
+        var r = api.handle("GET", "/nothing", Map.of(), Map.of());
+        assertEquals(404, r.status());
+        assertEquals("{\"error\":\"not found: /nothing\",\"help\":\"/help\"}", r.body());
+        r = api.handle("POST", "/hit", Map.of(), Map.of());
+        assertEquals(405, r.status());
+        assertEquals("GET, HEAD, OPTIONS", r.headers().get("allow"));
+    }
+
+    @Test
+    void failuresAnswerJson500() {
+        VisitsStore broken = new VisitsStore() {
+            @Override
+            public List<Site> sites() {
+                return store.sites();
+            }
+
+            @Override
+            public void increment(String pk, String sk, Double lat, Double lon) {
+                store.increment(pk, sk, lat, lon);
+            }
+
+            @Override
+            public List<Row> rows(String pk) {
+                throw new IllegalStateException("DynamoDB is down");
+            }
+        };
+        var r = new VisitsApi(broken, now::get).handle("GET", "/stats", Map.of(), Map.of("site", "krm-demo.org"));
+        assertEquals(500, r.status());
+        assertEquals("{\"error\":\"internal error\",\"help\":\"/help\"}", r.body());
     }
 
     @Test
