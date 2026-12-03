@@ -74,7 +74,7 @@ Errors are JSON, e.g. `{"error":"days must be a whole number from 1 to 92, got: 
 |---|---|
 | `400` | `/stats`: `days` not 1–92, an unknown parameter, no site (no registered `Origin` and no `site`), or a `site` other than the `Origin`'s |
 | `404` | Unknown path; `/stats` for an unknown `site` or an unregistered `Origin` |
-| `405` | A method other than `GET`, `HEAD`, `OPTIONS` (header `Allow` lists them) |
+| `403` | A method other than `GET`, `HEAD`, `OPTIONS`: CloudFront refuses it with its own HTML page, the Lambda never sees it (the Lambda itself would answer `405` with `Allow: GET, HEAD, OPTIONS`) |
 | `500` | Anything failing inside (e.g. DynamoDB); details go to the Lambda log only |
 
 `/hit` always answers `204`, whatever its parameters: the beacon never reads the answer, and unknown parameters are
