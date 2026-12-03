@@ -21,7 +21,7 @@ import java.util.function.Supplier;
  * The visits API, independent of AWS Lambda (so it can be tested without it).
  *
  * <ul>
- *   <li>{@code GET /hit?l=<lang>&p=<path>} — one page view; the site is taken from the {@code Origin} header,
+ *   <li>{@code GET /hit?l=<lang>&v=<version>&p=<path>} — one page view; the site is taken from the {@code Origin} header,
  *       never from the query, so no page can write into another site's numbers. Answers 204.</li>
  *   <li>{@code GET /stats?days=N} (1–92) — daily rows of the site of the {@code Origin} header
  *       (or of {@code ?site=<id>} when there is no Origin, for reading by hand).</li>
@@ -91,7 +91,7 @@ public final class VisitsApi {
             return new Response(204, Map.of("cache-control", "no-store"), "");
         }
         Site s = site.get();
-        Visitor v = Visitor.of(headers, query.get("l"));
+        Visitor v = Visitor.of(headers, query.get("l"), query.get("v"));
         store.increment(s.dayKey(s.today(clock.get())), v.sortKey(), v.lat(), v.lon());
         return new Response(204, Map.of("cache-control", "no-store"), "");
     }
@@ -146,6 +146,7 @@ public final class VisitsApi {
             row.put("os", p[4]);
             row.put("browser", p[5]);
             row.put("lang", p[6]);
+            row.put("version", p[7]);
             row.put("n", r.n());
             row.put("lat", r.lat());
             row.put("lon", r.lon());

@@ -16,12 +16,12 @@ class VisitorAndJsonTest {
     @Test
     void browsersAndSystems() {
         assertEquals("Edge", Visitor.of(Map.of("user-agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36 Edg/131.0"), null).browser());
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36 Edg/131.0"), null, null).browser());
         Visitor iphone = Visitor.of(Map.of("user-agent",
             "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Version/18.1 Mobile Safari/604.1",
-            "cloudfront-is-mobile-viewer", "true"), "uk");
+            "cloudfront-is-mobile-viewer", "true"), "uk", null);
         assertEquals("iOS|Safari|mobile|uk", iphone.os() + "|" + iphone.browser() + "|" + iphone.device() + "|" + iphone.lang());
-        assertEquals("Android", Visitor.of(Map.of("user-agent", "Mozilla/5.0 (Linux; Android 15) Chrome/131"), null).os());
+        assertEquals("Android", Visitor.of(Map.of("user-agent", "Mozilla/5.0 (Linux; Android 15) Chrome/131"), null, null).os());
     }
 
     @Test
@@ -38,8 +38,10 @@ class VisitorAndJsonTest {
         assertEquals("São Paulo", Visitor.clean("S%C3%A3o%20Paulo", 60));
         assertEquals("-", Visitor.clean("  ", 60));
         assertEquals("abcde", Visitor.clean("abcdefgh", 5));
-        assertArrayEquals(new String[]{"UA", "-", "Kharkiv", "-", "-", "-", "-"}, Visitor.parts("UA||Kharkiv"));
-        assertEquals(7, Arrays.stream(Visitor.parts("a|b|c|d|e|f|g|h")).count());
+        // Rows written before versions were counted have seven parts: their version reads as "-".
+        assertArrayEquals(new String[]{"UA", "-", "Kharkiv", "-", "-", "-", "-", "-"}, Visitor.parts("UA||Kharkiv"));
+        assertEquals("-", Visitor.parts("UA|Kharkiv|Kharkiv|mobile|iOS|Safari|uk")[7]);
+        assertEquals(8, Arrays.stream(Visitor.parts("a|b|c|d|e|f|g|h|i")).count());
     }
 
     @Test

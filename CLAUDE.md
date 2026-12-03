@@ -14,4 +14,6 @@ Read `README.md` first: what the service does, the table layout, the API, how si
 - AWS account 560574854768, region us-east-1. Read-only commands are fine. Deploying (`scripts/deploy.sh`), registering
   sites (`scripts/add-site.sh`) or any change to IAM, DynamoDB, Lambda, CloudFront, ACM or Route 53: ask the owner first.
 - Licence: Apache 2.0. New source files need no header, but `NOTICE` must stay.
+- README and other Markdown files describe only what exists now and what could be done next. No accounts of past
+  discussions, considered-and-dropped options or "originally we thought" passages.
 - Commit messages: short imperative subject.
