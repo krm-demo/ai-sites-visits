@@ -16,6 +16,9 @@ krm-demo. Several sessions often work at the same time, sometimes in one reposit
 - Work on a branch, never directly on the default branch. Commit as `krm-demo <krm-demo@users.noreply.github.com>`.
 - Merge only with `gh pr merge <N> --merge --delete-branch`. **Never squash or rebase**: the history stays as it is.
 - Never force-push.
+- Merge only a green PR: `gh pr checks <N> --watch --fail-fast && gh pr merge <N> --merge --delete-branch`. `main` is
+  protected by the ruleset "protect main" (the check `build` must pass, changes only through a PR, merge commits only,
+  no force-push); when a rule gets in the way, ask the owner, never get around it.
 - No stale pull requests or branches: when the work ends, everything is merged (and released when that is due) or
   deleted. Do not leave a PR "for later".
 - Parallel sessions: before you start, run `gh pr list`. Do not touch branches or PRs of another session. When the
