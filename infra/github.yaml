@@ -182,6 +182,7 @@ Resources:
                   - s3:GetReplicationConfiguration
                   - s3:ListBucket
                   - s3:ListTagsForResource
+                  - s3:PutBucketCORS
                   - s3:PutBucketPolicy
                   - s3:PutBucketPublicAccessBlock
                   - s3:PutBucketTagging
