@@ -6,13 +6,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          U=https://visits.krm-demo.org/ready/krm-demo.github.io/totals.json; O='Origin: https://krm-demo.github.io'
-          UA='User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36'
-          for k in 1 2 3 4 5 6; do echo "== $k $(date +%T)"; curl -s -D - -o /dev/null -H "$O" $U | grep -iE "x-cache|pop|access|HTTP|age"; sleep 7; done
-          echo "== chrome-like"; curl -s -D - -o /dev/null -H "$O" -H "$UA" -H 'Sec-Fetch-Mode: cors' -H 'Sec-Fetch-Site: cross-site' -H 'Sec-Fetch-Dest: empty' -H 'Referer: https://krm-demo.github.io/' $U | grep -iE "x-cache|pop|access|HTTP|age"
-          echo "== no origin"; curl -s -D - -o /dev/null $U | grep -iE "x-cache|pop|access|HTTP|age|vary"
-          cat > p.html <<'H'
-          <body><script>(async()=>{for(const [n,o] of [['omit',{credentials:'omit'}],['plain',{}],['nostore',{cache:'no-store',credentials:'omit'}]]){let r;try{const x=await fetch('https://visits.krm-demo.org/ready/krm-demo.org/totals.json',o);r=x.status+' '+(await x.text()).slice(0,40)}catch(e){r=String(e)}document.body.append(n+': '+r+' ; ')}})()</script>
-          H
-          python3 -m http.server 8000 >/dev/null 2>&1 & sleep 1
-          google-chrome --headless=new --timeout=7000 --dump-dom http://localhost:8000/p.html 2>/dev/null | tail -3
+          for n in 1 2; do
+          timeout 40 google-chrome --headless=new --disable-gpu --enable-logging=stderr --log-net-log=net.json --timeout=9000 --dump-dom https://krm-demo.github.io/krm-demo-org-site/reading.html > d.html 2> e.txt || true
+          echo "== $n"; grep -i "console" e.txt | cut -c1-300; grep -o 'id="site-visits".\{0,260\}' d.html
+          python3 - <<'P'
+          import json,re
+          t=open('net.json').read()
+          try: d=json.loads(t)
+          except Exception: d=json.loads(t.rstrip().rstrip(',')+']}')
+          names={v:k for k,v in d['constants']['logEventTypes'].items()}
+          ids={e['source']['id'] for e in d['events'] if 'visits.krm-demo.org/re' in json.dumps(e.get('params',{}))}
+          for e in d['events']:
+              if e['source']['id'] in ids and re.search('HEADERS|JOB_STREAM|QUIC|CORS|REDIRECT',names[e['type']]): print(names[e['type']],json.dumps(e.get('params',{}))[:900])
+          P
+          done
