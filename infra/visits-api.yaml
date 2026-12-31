@@ -464,7 +464,7 @@ Resources:
     Type: AWS::Events::Rule
     Properties:
       Name: ai-sites-visits-every-minute
-      Description: The fresh reading times for the owner, the files of the preview
+      Description: The numbers of this moment for the owner, the files of the preview
       ScheduleExpression: rate(1 minute)
       Targets:
         - { Id: files, Arn: !GetAtt Files.Arn, Input: '{"every": "minute"}' }

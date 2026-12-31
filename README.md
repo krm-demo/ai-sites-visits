@@ -140,7 +140,7 @@ Their size depends on how many pages and places there are, not on how many peopl
 - **Who is left alone.** Readers with Global Privacy Control, robots, pages of sites that are not registered.
 - **What everybody sees.** `ready/<site id>/reading-<days>.json`, counted once an hour. A page or section with fewer than 10
   readers shows no number (`LEAST=1 scripts/add-site.sh ...` changes that for a site).
-- **What the owner sees.** Every minute the numbers of that moment, with nothing left out, go into the folder
+- **What the owner sees.** Every minute the numbers of that moment, page views too, with nothing left out, go into the folder
   `krm-demo-org-tips/reading/` of [private.krm-demo.org](https://private.krm-demo.org), which opens after a sign-in with GitHub
   to those who may read that private repository.
 

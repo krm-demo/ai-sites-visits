@@ -245,6 +245,10 @@ public final class VisitsApi {
      */
     public Map<String, String> ready(String siteId) {
         Site s = sites.byId(siteId).orElseThrow();
+        return files(s, s.least(), true);
+    }
+
+    private Map<String, String> files(Site s, int least, boolean pagesApart) {
         Instant now = clock.get();
         LocalDate today = s.today(now);
         Map<String, String> files = new LinkedHashMap<>();
@@ -275,6 +279,9 @@ public final class VisitsApi {
             }
             files.put("summary-" + days + ".json", Json.write(body));
 
+            if (!pagesApart) {
+                continue;
+            }
             Set<String> pages = summary.mostRead(Summary.MOST_PAGES_APART);
             for (int i = days - 1; i >= 0; i--) {
                 Map<String, List<VisitsStore.Row>> byPage = new HashMap<>();
@@ -298,15 +305,16 @@ public final class VisitsApi {
             body.put("apart", apart);
             files.put("pages-" + days + ".json", Json.write(body));
         }
-        reading(s, now, s.least()).forEach((name, body) -> files.put(name, Json.write(body)));
+        reading(s, now, least).forEach((name, body) -> files.put(name, Json.write(body)));
         return files;
     }
 
-    /** The reading times of this moment with nothing left out, for the owner: {@code reading-<days>.json}, by the schedule. */
-    public Map<String, String> freshReading(String siteId) {
-        Map<String, String> files = new LinkedHashMap<>();
-        reading(sites.byId(siteId).orElseThrow(), clock.get(), 1).forEach((name, body) -> files.put(name, Json.write(body)));
-        return files;
+    /**
+     * The numbers of this moment for the owner, by the schedule: the files of {@link #ready} without {@code pages-<days>.json}, and
+     * the reading times with nothing left out.
+     */
+    public Map<String, String> fresh(String siteId) {
+        return files(sites.byId(siteId).orElseThrow(), 1, false);
     }
 
     private Map<String, Map<String, Object>> reading(Site s, Instant now, int least) {

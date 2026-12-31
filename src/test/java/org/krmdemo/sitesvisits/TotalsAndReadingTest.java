@@ -170,7 +170,7 @@ class TotalsAndReadingTest {
     void theOwnerSeesEveryNumber() {
         read("0::10", "0::10");
         assertTrue(file("reading-30.json").contains("\"opens\":1,\"median\":null"));
-        assertTrue(api.freshReading("krm-demo.org").get("reading-30.json").contains("\"least\":1,\"pages\":[{\"page\":\"/fft.ru.html\",\"lang\":\"ru\","
+        assertTrue(api.fresh("krm-demo.org").get("reading-30.json").contains("\"least\":1,\"pages\":[{\"page\":\"/fft.ru.html\",\"lang\":\"ru\","
             + "\"key\":\"0a1b2c3d\",\"opens\":1,\"median\":8,"));
     }
 
