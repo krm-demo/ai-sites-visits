@@ -10,8 +10,8 @@ Parameters:
     Default: visits.krm-demo.org
     Description: Domain of the API; sites include https://<DomainName>/visits.js
   HostedZoneId:
-    Type: AWS::Route53::HostedZone::Id
-    Description: Route 53 hosted zone that holds DomainName (the krm-demo.org zone)
+    Type: String   # not AWS::Route53::HostedZone::Id: to check it, every deploy would need the right to read the DNS zone
+    Description: Id of the Route 53 hosted zone that holds DomainName (the krm-demo.org zone)
   TableName:
     Type: String
     Default: sites-visits
