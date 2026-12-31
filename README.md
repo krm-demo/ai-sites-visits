@@ -217,6 +217,10 @@ aws cloudformation deploy --region us-east-1 --stack-name ai-sites-visits-github
   --template-file infra/github.yaml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides AlarmEmail=<address>
 ```
 
+That command needs credentials that CloudFormation can pass on. Where it answers "The security token included in the request is
+invalid", `scripts/owner-stack-as-json.py <account>` prints the same role, limit and topic with every reference resolved, to be
+made with IAM and SNS directly; so it was done on 2026-12-31 in the account of krm-demo.org, where the stack does not exist.
+
 Three alarms write there: more than 50 000 requests to krm-demo.org in an hour, more than 100 requests refused by the API in
 5 minutes, and ready files that were not renewed for half an hour.
 
