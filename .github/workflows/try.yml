@@ -6,6 +6,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          for p in ready/krm-demo.github.io/totals.json ready/krm-demo.org/totals.json ready/krm-demo.github.io/nothing.json; do
-            for o in https://krm-demo.github.io https://krm-demo.org; do echo "== $p from $o"; curl -s -D - -o /dev/null -H "Origin: $o" -H 'Accept-Encoding: br, gzip' "https://visits.krm-demo.org/$p"; done; done
-          echo "== stats"; curl -s -D - -o /dev/null -H "Origin: https://krm-demo.org" "https://visits.krm-demo.org/stats?days=92"
+          for u in https://krm-demo.github.io/krm-demo-org-site/reading.html https://krm-demo.github.io/krm-demo-org-site/visits.html; do echo "== $u"
+          timeout 40 google-chrome --headless=new --disable-gpu --enable-logging=stderr --v=0 --timeout=9000 --dump-dom "$u" > d.html 2> e.txt || true
+          grep -i "console" e.txt | cut -c1-600; grep -o 'id="site-visits".*' d.html | cut -c1-400; grep -o 'id="v-counted">[^<]*\|id="r-counted">[^<]*\|id="v-cards">.\{0,300\}\|id="v-search">.\{0,300\}' d.html; done
