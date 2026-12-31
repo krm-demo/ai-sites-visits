@@ -15,8 +15,7 @@ Free to use under the [Apache License 2.0](LICENSE); please keep the [NOTICE](NO
  page on https://krm-demo.org                  visits.krm-demo.org (CloudFront)          AWS Lambda (Java 21)        DynamoDB
  <script src=".../visits.js">  --GET /hit-->   adds CloudFront-Viewer-Country/City/     --signed (OAC)-->  VisitsHandler  --ADD n 1-->  sites-visits
                                Origin: https://krm-demo.org   Latitude, Is-Mobile-Viewer ...
- every page                    --GET /totals--> kept for 2 minutes                                                   <--Query----
- stats page                    --GET /summary, /reading, /stats--> kept for 2 minutes
+ every page, stats pages       --GET /ready/...-->  S3 bucket with ready files  <--once an hour-- Lambda counts          <--Query----
  <script src=".../reading.js"> --GET /read-->                                                                       --ADD-->
 ```
 
@@ -29,11 +28,11 @@ Free to use under the [Apache License 2.0](LICENSE); please keep the [NOTICE](NO
 - **A day** is the site's own day: each site has its time zone.
 - **A version** is whatever the site calls its build (`v0.4.0.7`, a publish time): the beacon sends it, so the numbers
   show how many visitors, and which, saw each version.
-- **An answer that is the same for everybody is counted once.** CloudFront keeps `/totals`, `/summary`, `/reading` and
-  `/stats` for 2 minutes and the scripts for an hour, per site. The totals of finished days are kept in the table, so
-  `/totals` reads today, yesterday and one short list, however many people came.
-- **A flood stays small.** The Lambda runs at most 50 requests at a time; more are refused (`429`), the page does not wait
-  for the answer, and the other functions of the account keep their share.
+- **Readers never make the service count.** Once an hour a schedule counts the numbers of every site and puts them into
+  files ([Ready files](#ready-files)); readers get those from CloudFront. When the Lambda or the table is down, the files of
+  the last hour are still there.
+- **A flood stays small.** The Lambda runs at most 20 requests at a time, about 200 a second; more are refused (`429`) and not
+  counted, the page does not wait for the answer, and the other functions of the account keep their share.
 
 ## Table `sites-visits`
 
@@ -41,11 +40,10 @@ One table, several kinds of items:
 
 | Item | `pk` | `sk` | Attributes |
 |---|---|---|---|
-| Site (registry) | `SITE` | site id, e.g. `krm-demo.org` | `origins` (string set), `zone` (IANA time zone), optional `least` and `refresh` (reading times) |
+| Site (registry) | `SITE` | site id, e.g. `krm-demo.org` | `origins` (string set), `zone` (IANA time zone), optional `least` (reading times) |
 | Finished day | `<site id>#totals` | `yyyy-mm-dd` | `n`: all page views of that day |
 | Reading times | `<site id>#reading#<yyyy-mm-dd>` | `page\|lang\|key of the section list` | sums and buckets, see `Reading.java` |
 | Links followed | `<site id>#reading#<yyyy-mm-dd>` | `page\|lang\|go\|target` | `n` |
-| Kept answer | `<site id>#kept` | `reading\|<days>` | `body` (JSON), `claimed` (when it was last counted) |
 | Daily counter | `<site id>#<yyyy-mm-dd>` | `country\|region\|city\|device\|os\|browser\|lang\|version\|page` | `n` (count), `lat`, `lon` (3 decimals) |
 
 DynamoDB has no columns: an *item* is a set of named *attributes*, and only the key attributes (`pk` = partition key,
@@ -61,11 +59,9 @@ Base URL: `https://visits.krm-demo.org` (the same paths also work under `/api/..
 | `GET /visits.js` | The beacon. Include once per page: `<script src="https://visits.krm-demo.org/visits.js" async></script>` |
 | `GET /hit?l=<lang>&v=<version>&p=<path>` | Counts one page view for the site of the `Origin` header. Always `204`. |
 | `GET /stats?days=N` | `N` = 1–92 (default 30). Rows of the site of the `Origin` header; without `Origin`, `?site=<id>` (for reading by hand). |
-| `GET /totals` | Page views today, in 7 and 30 days and of all time: small, for a line on every page. `?site=<id>` as for `/stats`. |
-| `GET /summary?days=N&page=<path>` | The rows of `/stats` added up per day, page, country, city, device, system, browser, language and version; with `page`, of that page only. |
+| `GET /ready/<site id>/<file>.json` | The numbers, counted once an hour, see [Ready files](#ready-files). Any page may read them. |
 | `GET /reading.js` | The script that measures reading times: `<script src="https://visits.krm-demo.org/reading.js" async></script>` |
 | `GET /read?p=<path>&l=<lang>&k=<key>&t=<time>&s=<sections>` | Adds the reading times of one opened page. Always `204`. |
-| `GET /reading?days=7\|30\|92` | Reading times per page and section, counted anew once an hour at most; `counted` says when. |
 | `GET /health` | `ok` |
 | `GET /help` (also `/`) | The paths, their parameters and answers, as JSON |
 
@@ -107,8 +103,21 @@ ignored so a newer beacon works with an older API. `/visits.js` and `/health` ig
 
 `n` counts page views. `page` is the path without query and fragment; `/index.html` and `/` are the same page, so a site can group its rows by article. Fields that CloudFront could not tell are `"-"` (or `null` for coordinates).
 
-`/stats` answers at most 20 000 rows, the newest days first (`all_rows` then says how many there are); `/summary` has the
-sums of all of them.
+CloudFront keeps `/stats` for an hour. It answers at most 20 000 rows, the newest days first (`all_rows` then says how many
+there are); the ready files have the sums of all of them. For a page, take the ready files: they are small and always there.
+
+### Ready files
+
+`https://visits.krm-demo.org/ready/<site id>/<file>`; `<days>` is 7, 30 or 92, `counted` in each file says when.
+
+| File | What is in it |
+|---|---|
+| `totals.json` | Page views today, in 7 and 30 days and of all time: small, for a line on every page |
+| `summary-<days>.json` | Page views per day, page, country, city, device, system, browser, language and version |
+| `pages-<days>.json` | The same for each of the 100 most read pages apart |
+| `reading-<days>.json` | [Reading times](#reading-times) per page and section |
+
+Their size depends on how many pages and places there are, not on how many people came.
 
 ## Reading times
 
@@ -126,18 +135,17 @@ sums of all of them.
   no device. The item does not grow with the number of readers. `k` is a hash of the list of section ids: when an article gets
   another section, its numbers start anew instead of being mixed with the old ones.
 - **Who is left alone.** Readers with Global Privacy Control, robots, pages of sites that are not registered.
-- **What everybody sees.** `/reading` answers from a copy that is counted once an hour at most: the first request after that
-  hour counts it, everyone else gets the copy, and no parameter forces a new count. A page or section with fewer than 10
-  readers shows no number. `scripts/add-site.sh` can set both for a site (`REFRESH`, `LEAST`).
-- **What the owner sees.** Every minute `ai-sites-visits-fresh-reading` puts the numbers of that moment, with nothing left out,
-  into the folder `krm-demo-org-tips/reading/` of [private.krm-demo.org](https://private.krm-demo.org), which opens after a
-  sign-in with GitHub to those who may read that private repository.
+- **What everybody sees.** `ready/<site id>/reading-<days>.json`, counted once an hour. A page or section with fewer than 10
+  readers shows no number (`LEAST=1 scripts/add-site.sh ...` changes that for a site).
+- **What the owner sees.** Every minute the numbers of that moment, with nothing left out, go into the folder
+  `krm-demo-org-tips/reading/` of [private.krm-demo.org](https://private.krm-demo.org), which opens after a sign-in with GitHub
+  to those who may read that private repository.
 
 `data-root="./"` says where the site starts when it is not at the root of its domain; `data-links` counts also which links
 readers follow from the page.
 
 ```json
-{"site":"krm-demo.org","zone":"America/New_York","today":"2026-12-31","days":30,"counted":"2026-12-31T17:00:00Z","refresh":3600,"least":10,
+{"site":"krm-demo.org","zone":"America/New_York","today":"2026-12-31","counted":"2026-12-31T17:02:09Z","days":30,"least":10,
  "pages":[{"page":"/fft.ru.html","lang":"ru","key":"0a1b2c3d","opens":124,"median":245,
            "sections":[{"i":0,"reached":119,"median":21},{"i":1,"reached":7,"median":null}],"links":[["/steiner3d.html",12]]}]}
 ```
@@ -179,8 +187,8 @@ aws cloudformation deploy --region us-east-1 --stack-name ai-sites-visits-github
   --template-file infra/github.yaml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides AlarmEmail=<address>
 ```
 
-Two alarms write there: more than 50 000 requests to krm-demo.org in an hour, and more than 100 requests refused by the API in
-5 minutes.
+Three alarms write there: more than 50 000 requests to krm-demo.org in an hour, more than 100 requests refused by the API in
+5 minutes, and ready files that were not renewed for half an hour.
 
 In an account without the stack, `ai-sites-visits` is made once by hand, from the same template with the parameters `HostedZoneId`,
 `CodeBucket` and `CodeKey` (about 10 minutes: certificate and CloudFront).
@@ -192,7 +200,7 @@ scripts/add-site.sh facade-service-pro.com Europe/Madrid    https://facade-servi
 
 # Check
 curl -s https://visits.krm-demo.org/health
-curl -s "https://visits.krm-demo.org/totals?site=krm-demo.org"
+curl -s https://visits.krm-demo.org/ready/krm-demo.org/totals.json
 ```
 
 ## Connect a site
@@ -201,8 +209,8 @@ curl -s "https://visits.krm-demo.org/totals?site=krm-demo.org"
 2. Add the beacon to every page: `<script src="https://visits.krm-demo.org/visits.js" async></script>`.
    To count per version, add `data-version="<version>"` (written by the build) or `data-version-json="build-site.json"`
    (a JSON file next to the page with a `version` field; krm-demo.org has one).
-3. For a line with the numbers on every page, `fetch('https://visits.krm-demo.org/totals')`; for a stats page,
-   `fetch('https://visits.krm-demo.org/summary?days=30')`, from the site's own pages.
+3. For a line with the numbers on every page, `fetch('https://visits.krm-demo.org/ready/<id>/totals.json')`; for a stats page,
+   `summary-30.json` beside it.
 4. Load the scripts with `async`, as here: a page then never waits for them.
 
 A site that already has a per-site hourly log counter (`stats.json`, page views by page) keeps it; the two complement

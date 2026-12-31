@@ -15,9 +15,7 @@ import java.util.Map;
  *   <li>totals of finished days: {@code pk = "<site id>#totals"}, {@code sk = <yyyy-mm-dd>}, {@code n} (see {@link Totals});</li>
  *   <li>reading times: {@code pk = "<site id>#reading#<yyyy-mm-dd>"},
  *       {@code sk = "page|lang|key of the section list"}, many numbers (see {@link Reading}), and
- *       {@code sk = "page|lang|go|target"}, {@code n}: links followed;</li>
- *   <li>answers kept for everybody: {@code pk = "<site id>#kept"}, {@code sk = "reading|<days>"}, {@code body} (JSON),
- *       {@code claimed} (epoch second of the last count).</li>
+ *       {@code sk = "page|lang|go|target"}, {@code n}: links followed.</li>
  * </ul>
  */
 public interface VisitsStore {
@@ -44,23 +42,6 @@ public interface VisitsStore {
 
     /** Sets the named numbers of one item. */
     void set(String pk, String sk, Map<String, Long> numbers);
-
-    /** An answer kept for everybody; {@code body} is null until it is counted for the first time. */
-    record Kept(long claimed, String body) {
-    }
-
-    /** The kept answer, or null. */
-    Kept kept(String pk, String sk);
-
-    /**
-     * Says that the caller counts the kept answer anew. Only one of many callers gets {@code true}.
-     *
-     * @param before {@link Kept#claimed()} as the caller read it, or null when there was no answer
-     */
-    boolean claim(String pk, String sk, Long before, long now);
-
-    /** Replaces the kept answer. */
-    void keep(String pk, String sk, String body);
 
     /** All items of named numbers of one partition, in the order of their sort keys. */
     List<Numbers> numbers(String pk);

@@ -12,19 +12,15 @@ import java.util.Set;
  * @param origins browser origins whose page views count for this site ({@code https://krm-demo.org}, ...)
  * @param zone    time zone that decides where a "day" starts for this site
  * @param least   reading times of a page or section with fewer readers than this are not shown to everybody
- * @param refresh seconds between two counts of the reading times shown to everybody
  */
-public record Site(String id, Set<String> origins, ZoneId zone, int least, int refresh) {
+public record Site(String id, Set<String> origins, ZoneId zone, int least) {
 
     /** {@link #least} of a site that does not say otherwise. */
     public static final int LEAST_READERS = 10;
 
-    /** {@link #refresh} of a site that does not say otherwise: an hour. */
-    public static final int REFRESH_SECONDS = 3600;
-
-    /** A site with the usual {@link #LEAST_READERS} and {@link #REFRESH_SECONDS}. */
+    /** A site with the usual {@link #LEAST_READERS}. */
     public Site(String id, Set<String> origins, ZoneId zone) {
-        this(id, origins, zone, LEAST_READERS, REFRESH_SECONDS);
+        this(id, origins, zone, LEAST_READERS);
     }
 
     /** Partition key of the registry items. */
@@ -48,10 +44,5 @@ public record Site(String id, Set<String> origins, ZoneId zone, int least, int r
     /** Partition key of the reading times of one day. */
     public String readingKey(LocalDate day) {
         return id + "#reading#" + day;
-    }
-
-    /** Partition key of the answers kept for everybody. */
-    public String keptKey() {
-        return id + "#kept";
     }
 }

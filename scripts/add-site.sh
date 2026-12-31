@@ -10,9 +10,7 @@
 # <time-zone> decides where the site's "day" starts (IANA name). Only pages served from the listed origins
 # are counted; GitHub Pages previews and local files are not, unless they are registered as a site of their own.
 #
-# Environment, both optional:
-#   LEAST=1      show reading times from this number of readers on (10 without it)
-#   REFRESH=60   count the public reading times anew after this many seconds (3600 without it)
+# LEAST=1 in the environment shows reading times from this number of readers on (10 without it).
 set -euo pipefail
 
 SITE="${1:?usage: scripts/add-site.sh <site-id> <time-zone> <origin>...}"
@@ -24,7 +22,6 @@ TABLE="${TABLE:-sites-visits}"
 ORIGINS=$(printf '"%s",' "$@")
 EXTRA=""
 [ -z "${LEAST:-}" ] || EXTRA+=",\"least\":{\"N\":\"$LEAST\"}"
-[ -z "${REFRESH:-}" ] || EXTRA+=",\"refresh\":{\"N\":\"$REFRESH\"}"
 ITEM=$(printf '{"pk":{"S":"SITE"},"sk":{"S":"%s"},"zone":{"S":"%s"},"origins":{"SS":[%s]}%s}' \
   "$SITE" "$ZONE" "${ORIGINS%,}" "$EXTRA")
 

@@ -46,6 +46,11 @@ public final class SiteRegistry {
         return Optional.ofNullable(current().byId().get(id.strip().toLowerCase(Locale.ROOT)));
     }
 
+    /** The ids of all sites, in alphabetical order. */
+    public List<String> ids() {
+        return current().byId().values().stream().map(Site::id).sorted().toList();
+    }
+
     /** Forgets the cached registry (the next call reads the table again). */
     public void refresh() {
         snapshot = null;

@@ -12,8 +12,6 @@ import java.util.Set;
 
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
-import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
-import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
@@ -39,8 +37,7 @@ public final class DynamoVisitsStore implements VisitsStore {
                 origins.addAll(o.ss());
             }
             sites.add(new Site(item.get("sk").s(), origins, zone(item.get("zone")),
-                item.containsKey("least") ? (int) number(item.get("least")) : Site.LEAST_READERS,
-                item.containsKey("refresh") ? (int) number(item.get("refresh")) : Site.REFRESH_SECONDS));
+                item.containsKey("least") ? (int) number(item.get("least")) : Site.LEAST_READERS));
         }
         return sites;
     }
@@ -82,47 +79,6 @@ public final class DynamoVisitsStore implements VisitsStore {
     @Override
     public void set(String pk, String sk, Map<String, Long> numbers) {
         update("SET ", " = ", pk, sk, numbers);
-    }
-
-    @Override
-    public Kept kept(String pk, String sk) {
-        Map<String, AttributeValue> item = db.getItem(GetItemRequest.builder().tableName(table).key(key(pk, sk)).build()).item();
-        if (item == null || item.isEmpty()) {
-            return null;
-        }
-        AttributeValue body = item.get("body");
-        return new Kept(number(item.get("claimed")), body == null ? null : body.s());
-    }
-
-    @Override
-    public boolean claim(String pk, String sk, Long before, long now) {
-        Map<String, AttributeValue> values = new HashMap<>();
-        values.put(":now", AttributeValue.fromN(Long.toString(now)));
-        if (before != null) {
-            values.put(":before", AttributeValue.fromN(before.toString()));
-        }
-        try {
-            db.updateItem(UpdateItemRequest.builder().tableName(table).key(key(pk, sk))
-                .updateExpression("SET claimed = :now")
-                .conditionExpression(before == null ? "attribute_not_exists(claimed)" : "claimed = :before")
-                .expressionAttributeValues(values)
-                .build());
-            return true;
-        } catch (ConditionalCheckFailedException e) {
-            return false;
-        }
-    }
-
-    @Override
-    public void keep(String pk, String sk, String body) {
-        db.updateItem(UpdateItemRequest.builder().tableName(table).key(key(pk, sk))
-            .updateExpression("SET body = :body")
-            .expressionAttributeValues(Map.of(":body", AttributeValue.fromS(body)))
-            .build());
-    }
-
-    private static Map<String, AttributeValue> key(String pk, String sk) {
-        return Map.of("pk", AttributeValue.fromS(pk), "sk", AttributeValue.fromS(sk));
     }
 
     private void update(String verb, String between, String pk, String sk, Map<String, Long> numbers) {

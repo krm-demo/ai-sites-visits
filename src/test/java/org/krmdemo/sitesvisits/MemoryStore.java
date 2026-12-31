@@ -36,7 +36,6 @@ class MemoryStore implements VisitsStore {
     }
 
     final Map<String, Map<String, Map<String, Long>>> numbers = new ConcurrentHashMap<>();
-    final Map<String, Kept> kept = new ConcurrentHashMap<>();
     int rowReads;
     int numberReads;
 
@@ -57,25 +56,5 @@ class MemoryStore implements VisitsStore {
         List<Numbers> out = new ArrayList<>();
         numbers.getOrDefault(pk, Map.of()).forEach((sk, values) -> out.add(new Numbers(sk, Map.copyOf(values))));
         return out;
-    }
-
-    @Override
-    public Kept kept(String pk, String sk) {
-        return kept.get(pk + " " + sk);
-    }
-
-    @Override
-    public synchronized boolean claim(String pk, String sk, Long before, long now) {
-        Kept old = kept.get(pk + " " + sk);
-        if (old == null ? before != null : !Long.valueOf(old.claimed()).equals(before)) {
-            return false;
-        }
-        kept.put(pk + " " + sk, new Kept(now, old == null ? null : old.body()));
-        return true;
-    }
-
-    @Override
-    public synchronized void keep(String pk, String sk, String body) {
-        kept.put(pk + " " + sk, new Kept(kept.get(pk + " " + sk).claimed(), body));
     }
 }

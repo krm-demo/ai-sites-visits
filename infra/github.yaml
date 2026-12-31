@@ -104,15 +104,18 @@ Resources:
                   - lambda:CreateAlias
                   - lambda:CreateFunction
                   - lambda:DeleteFunctionConcurrency
+                  - lambda:DeleteFunctionEventInvokeConfig
                   - lambda:Get*
                   - lambda:List*
                   - lambda:PublishVersion
                   - lambda:PutFunctionConcurrency
+                  - lambda:PutFunctionEventInvokeConfig
                   - lambda:RemovePermission
                   - lambda:TagResource
                   - lambda:UpdateAlias
                   - lambda:UpdateFunctionCode
                   - lambda:UpdateFunctionConfiguration
+                  - lambda:UpdateFunctionEventInvokeConfig
                   - lambda:UpdateFunctionUrlConfig
                 Resource: !Sub arn:aws:lambda:us-east-1:${AWS::AccountId}:function:ai-sites-visits-*
               # A new version replaces the old one. Of the API only versions: the function itself has no ":" after its name.
@@ -121,7 +124,7 @@ Resources:
                 Action: lambda:DeleteFunction
                 Resource:
                   - !Sub arn:aws:lambda:us-east-1:${AWS::AccountId}:function:ai-sites-visits-api:*
-                  - !Sub arn:aws:lambda:us-east-1:${AWS::AccountId}:function:ai-sites-visits-fresh-reading
+                  - !Sub arn:aws:lambda:us-east-1:${AWS::AccountId}:function:ai-sites-visits-files
               - Sid: LambdasWearTheirRoles
                 Effect: Allow
                 Action: iam:PassRole
@@ -146,7 +149,7 @@ Resources:
               - Sid: DeleteTheRoleOfTheSecondLambda
                 Effect: Allow
                 Action: [iam:DeleteRole, iam:DetachRolePolicy]
-                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/ai-sites-visits-FreshRole-*
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/ai-sites-visits-FilesRole-*
               # The settings of the table; no right to read, write or delete.
               - Sid: Table
                 Effect: Allow
@@ -157,6 +160,28 @@ Resources:
                   - dynamodb:UpdateContinuousBackups
                   - dynamodb:UpdateTable
                 Resource: !Sub arn:aws:dynamodb:us-east-1:${AWS::AccountId}:table/sites-visits
+              # The bucket of the ready files; no right to read, write or delete a file.
+              - Sid: ReadyBucket
+                Effect: Allow
+                Action:
+                  - s3:CreateBucket
+                  - s3:DeleteBucketPolicy
+                  - s3:GetAccelerateConfiguration
+                  - s3:GetAnalyticsConfiguration
+                  - s3:GetBucket*
+                  - s3:GetEncryptionConfiguration
+                  - s3:GetIntelligentTieringConfiguration
+                  - s3:GetInventoryConfiguration
+                  - s3:GetLifecycleConfiguration
+                  - s3:GetMetricsConfiguration
+                  - s3:GetReplicationConfiguration
+                  - s3:ListBucket
+                  - s3:ListTagsForResource
+                  - s3:PutBucketPolicy
+                  - s3:PutBucketPublicAccessBlock
+                  - s3:PutBucketTagging
+                  - s3:TagResource
+                Resource: !Sub arn:aws:s3:::ai-sites-visits-ready-${AWS::AccountId}
               - Sid: Site
                 Effect: Allow
                 Action:
@@ -184,16 +209,19 @@ Resources:
                   - cloudwatch:PutMetricAlarm
                 Resource: !Sub arn:aws:cloudwatch:us-east-1:${AWS::AccountId}:alarm:ai-sites-visits-*
               # AWS has no names for these, so "*": the cache rules of CloudFront (AWS refuses to delete one in use) and the
-              # key with which CloudFront opens the Lambda, only to read it.
+              # keys with which CloudFront opens the Lambda and the bucket.
               - Sid: WithoutNames
                 Effect: Allow
                 Action:
                   - cloudfront:CreateCachePolicy
+                  - cloudfront:CreateOriginAccessControl
                   - cloudfront:DeleteCachePolicy
+                  - cloudfront:DeleteOriginAccessControl
                   - cloudfront:GetCachePolicy
                   - cloudfront:GetCachePolicyConfig
                   - cloudfront:GetOriginAccessControl
                   - cloudfront:UpdateCachePolicy
+                  - cloudfront:UpdateOriginAccessControl
                 Resource: '*'
 
   # The most that the Lambdas may ever do, whatever infra/visits-api.yaml says. Only the owner changes it.
@@ -206,7 +234,7 @@ Resources:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
-            Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:UpdateItem]
+            Action: [dynamodb:Query, dynamodb:UpdateItem]
             Resource: !Sub arn:aws:dynamodb:us-east-1:${AWS::AccountId}:table/sites-visits
           - Effect: Allow
             Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
@@ -216,7 +244,9 @@ Resources:
             Resource: !Sub arn:aws:lambda:us-east-1:${AWS::AccountId}:function:ai-sites-visits-api:live
           - Effect: Allow
             Action: s3:PutObject
-            Resource: !Sub arn:aws:s3:::${PrivateBucket}/krm-demo-org-tips/reading/*
+            Resource:
+              - !Sub arn:aws:s3:::ai-sites-visits-ready-${AWS::AccountId}/ready/*
+              - !Sub arn:aws:s3:::${PrivateBucket}/krm-demo-org-tips/reading/*
 
   Alarms:
     Type: AWS::SNS::Topic

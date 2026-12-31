@@ -59,12 +59,14 @@ jobs:
         run: scripts/deploy.sh
       # The preview of krm-demo.org is a site of its own, to try things: its numbers never mix with those of the live site.
       - name: Register the preview
-        run: LEAST=1 REFRESH=60 scripts/add-site.sh krm-demo.github.io America/New_York https://krm-demo.github.io
+        run: LEAST=1 scripts/add-site.sh krm-demo.github.io America/New_York https://krm-demo.github.io
       - name: Does it answer?
         run: |
           api=https://visits.krm-demo.org
           curl -fsS --retry 5 --retry-all-errors "$api/health"; echo
-          for path in "totals?site=krm-demo.org" "summary?site=krm-demo.org&days=30" "reading?site=krm-demo.org&days=30" "stats?site=krm-demo.org&days=92"; do
+          # the preview's files are written every minute, those of the sites every hour
+          for i in $(seq 20); do curl -fsS -o /dev/null "$api/ready/krm-demo.github.io/totals.json" && break; sleep 15; done
+          for path in ready/krm-demo.github.io/totals.json ready/krm-demo.github.io/reading-30.json "stats?site=krm-demo.org&days=92"; do
             for i in 1 2; do
               curl -fsS -o /dev/null -w "%{http_code} %{time_total} s, %{size_download} bytes, %header{x-cache}: /$path\n" "$api/$path"
             done

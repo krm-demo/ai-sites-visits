@@ -7,6 +7,8 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * The rows of many days added up for a stats page: per day, page, place, device and so on. Its size depends on how many
@@ -16,6 +18,8 @@ final class Summary {
 
     /** Most entries of one list; the counts of places are exact even when a list is cut. */
     static final int MOST = 300;
+    static final int MOST_OF_A_PAGE = 60;
+    static final int MOST_PAGES_APART = 100;
 
     private static final class Place {
         long n;
@@ -30,12 +34,19 @@ final class Summary {
     private final Map<List<String>, Place> cities = new HashMap<>();
     private final List<Map<String, Long>> rest = List.of(new HashMap<>(), new HashMap<>(), new HashMap<>(), new HashMap<>(), new HashMap<>());
     private static final List<String> REST_NAMES = List.of("device", "os", "browser", "lang", "version");
-    private final String onlyPage;
+    private final int most;
     private long total;
 
-    /** @param onlyPage count only this page (the list of pages stays whole); null for all */
-    Summary(String onlyPage) {
-        this.onlyPage = onlyPage;
+    /** @param most the longest list */
+    Summary(int most) {
+        this.most = most;
+    }
+
+    /** The pages with the most views. */
+    Set<String> mostRead(int howMany) {
+        return pages.entrySet().stream()
+            .sorted(Map.Entry.<String, Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
+            .limit(howMany).map(Map.Entry::getKey).collect(Collectors.toSet());
     }
 
     void add(LocalDate day, List<VisitsStore.Row> rows) {
@@ -43,9 +54,6 @@ final class Summary {
         for (VisitsStore.Row row : rows) {
             String[] p = Visitor.parts(row.sortKey());
             pages.merge(p[8], row.n(), Long::sum);
-            if (onlyPage != null && !onlyPage.equals(p[8])) {
-                continue;
-            }
             ofDay += row.n();
             countries.merge(p[0], row.n(), Long::sum);
             Place city = cities.computeIfAbsent(List.of(p[2], p[1], p[0]), k -> new Place());
@@ -75,7 +83,7 @@ final class Summary {
         cities.entrySet().stream()
             .sorted(Comparator.comparingLong((Map.Entry<List<String>, Place> e) -> -e.getValue().n)
                 .thenComparing(e -> String.join("|", e.getKey())))
-            .limit(MOST)
+            .limit(most)
             .forEach(e -> {
                 Place c = e.getValue();
                 Map<String, Object> place = new LinkedHashMap<>();
@@ -94,11 +102,11 @@ final class Summary {
     }
 
     /** {@code [["ru", 12], ["en", 7]]}, the most frequent first. */
-    private static List<Object> list(Map<String, Long> counts) {
+    private List<Object> list(Map<String, Long> counts) {
         List<Object> out = new ArrayList<>();
         counts.entrySet().stream()
             .sorted(Map.Entry.<String, Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
-            .limit(MOST)
+            .limit(most)
             .forEach(e -> out.add(List.of(e.getKey(), e.getValue())));
         return out;
     }

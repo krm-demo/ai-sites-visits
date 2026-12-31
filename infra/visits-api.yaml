@@ -33,7 +33,7 @@ Parameters:
 Resources:
   # One table for all sites. Registry: pk = "SITE", sk = <site id>. Counters: pk = "<site id>#<day>",
   # sk = "country|region|city|device|os|browser|lang|version|page", n, lat, lon. No IP address, no cookie.
-  # Ready totals, reading times and kept answers: VisitsStore.java.
+  # Totals of finished days and reading times: VisitsStore.java.
   Table:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
@@ -69,21 +69,22 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
-                Action: [dynamodb:UpdateItem, dynamodb:Query, dynamodb:GetItem]
+                Action: [dynamodb:UpdateItem, dynamodb:Query]
                 Resource: !GetAtt Table.Arn
 
   Function:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: ai-sites-visits-api
-      Description: Shared visits API (views, totals, reading times and their scripts)
+      Description: Shared visits API (views, reading times, their scripts and ready files)
       Runtime: java21
       Architectures: [arm64]
       Handler: org.krmdemo.sitesvisits.VisitsHandler::handleRequest
       MemorySize: 1024
       Timeout: 10
-      # A ceiling for a flood of requests: the other functions of the account keep their share. About 500 requests a second.
-      ReservedConcurrentExecutions: 50
+      # A ceiling for a flood of requests: the other functions of the account keep their share, and
+      # the bill stays small. About 200 requests a second (AWS allows 10 for each), 700 000 page views an hour.
+      ReservedConcurrentExecutions: 20
       Role: !GetAtt FunctionRole.Arn
       Code:
         S3Bucket: !Ref CodeBucket
@@ -135,7 +136,7 @@ Resources:
 
   # Its own CloudFront: it adds the visitor's country, region, city, coordinates and device type
   # (CloudFront-Viewer-*, CloudFront-Is-*-Viewer headers), so the sites' own distributions need no change.
-  # Answers that are the same for every reader of a site. How long they are kept says the Lambda (Cache-Control); an error
+  # /stats and the scripts are the same for every reader of a site. How long they are kept says the Lambda (Cache-Control); an error
   # says no-store. Origin is part of the key: it decides whose numbers they are.
   SharedAnswers:
     Type: AWS::CloudFront::CachePolicy
@@ -151,7 +152,7 @@ Resources:
           EnableAcceptEncodingBrotli: true
           CookiesConfig: { CookieBehavior: none }
           HeadersConfig: { HeaderBehavior: whitelist, Headers: [Origin] }
-          QueryStringsConfig: { QueryStringBehavior: whitelist, QueryStrings: [days, site, page] }
+          QueryStringsConfig: { QueryStringBehavior: whitelist, QueryStrings: [days, site] }
 
   Distribution:
     Type: AWS::CloudFront::Distribution
@@ -169,6 +170,10 @@ Resources:
             CustomOriginConfig:
               OriginProtocolPolicy: https-only
               OriginSSLProtocols: [TLSv1.2]
+          - Id: ready
+            DomainName: !GetAtt Ready.RegionalDomainName
+            OriginAccessControlId: !GetAtt ReadyAccess.Id
+            S3OriginConfig: { OriginAccessIdentity: '' }
         DefaultCacheBehavior:
           TargetOriginId: api
           ViewerProtocolPolicy: redirect-to-https
@@ -178,31 +183,16 @@ Resources:
           CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad          # Managed-CachingDisabled
           OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
         CacheBehaviors:
-          - PathPattern: /totals
-            TargetOriginId: api
+          # Ready files from the bucket: no Lambda, no table, readable from every site.
+          - PathPattern: /ready/*
+            TargetOriginId: ready
             ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: [GET, HEAD, OPTIONS]
+            AllowedMethods: [GET, HEAD]
             CachedMethods: [GET, HEAD]
             Compress: true
-            CachePolicyId: !Ref SharedAnswers
-            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6            # Managed-CachingOptimized
+            ResponseHeadersPolicyId: 60669652-455b-4ae9-85a4-c4c02393f86c  # Managed-SimpleCORS
           - PathPattern: /stats
-            TargetOriginId: api
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: [GET, HEAD, OPTIONS]
-            CachedMethods: [GET, HEAD]
-            Compress: true
-            CachePolicyId: !Ref SharedAnswers
-            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
-          - PathPattern: /summary
-            TargetOriginId: api
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: [GET, HEAD, OPTIONS]
-            CachedMethods: [GET, HEAD]
-            Compress: true
-            CachePolicyId: !Ref SharedAnswers
-            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
-          - PathPattern: /reading
             TargetOriginId: api
             ViewerProtocolPolicy: redirect-to-https
             AllowedMethods: [GET, HEAD, OPTIONS]
@@ -268,10 +258,44 @@ Resources:
         DNSName: !GetAtt Distribution.DomainName
         HostedZoneId: Z2FDTNDATAQYW2
 
-  # The owner's reading times: every minute the numbers of this moment go to the folder of the private repository
-  # krm-demo/krm-demo-org-tips on private.krm-demo.org, which only its readers can open after they sign in with GitHub.
-  # The public answer (/reading) is counted once an hour at most and has nothing to do with it.
-  FreshRole:
+  # The numbers as files: ready/<site id>/totals.json, summary-30.json, ... (README, "Ready files").
+  Ready:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ai-sites-visits-ready-${AWS::AccountId}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+  ReadyAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: ai-sites-visits-ready
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  ReadyPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Ready
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: OnlyOurCloudFront
+            Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub '${Ready.Arn}/ready/*'
+            Condition:
+              StringEquals:
+                aws:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}
+
+  # Asks the API Lambda to count and puts the files into their place. Once an hour for all sites; every minute for the owner
+  # (the folder of the private repository krm-demo/krm-demo-org-tips on private.krm-demo.org, which opens after a sign-in
+  # with GitHub to those who may read it) and for the preview of krm-demo.org. In between a file goes up only when it changed.
+  FilesRole:
     Type: AWS::IAM::Role
     Properties:
       AssumeRolePolicyDocument:
@@ -293,51 +317,90 @@ Resources:
                 Resource: !Ref LiveAlias
               - Effect: Allow
                 Action: s3:PutObject
-                Resource: !Sub arn:aws:s3:::${PrivateBucket}/krm-demo-org-tips/reading/*
-  Fresh:
+                Resource:
+                  - !Sub '${Ready.Arn}/ready/*'
+                  - !Sub arn:aws:s3:::${PrivateBucket}/krm-demo-org-tips/reading/*
+  Files:
     Type: AWS::Lambda::Function
     Properties:
-      FunctionName: ai-sites-visits-fresh-reading
-      Description: Puts the reading times of this moment on private.krm-demo.org, for the owner
+      FunctionName: ai-sites-visits-files
+      Description: Puts the counted numbers into files, for readers once an hour, for the owner every minute
       Runtime: python3.13
       Architectures: [arm64]
       Handler: index.handler
       MemorySize: 256
-      Timeout: 40
-      Role: !GetAtt FreshRole.Arn
+      Timeout: 55
+      Role: !GetAtt FilesRole.Arn
       Environment:
         Variables:
           API: !Ref LiveAlias
-          BUCKET: !Ref PrivateBucket
+          READY: !Ref Ready
+          PRIVATE: !Ref PrivateBucket
+          PREVIEW: krm-demo.github.io
       Code:
         ZipFile: |
-          import boto3, json, os
-          api, s3 = boto3.client("lambda"), boto3.client("s3")
+          import boto3, json, os, re
+          from botocore.config import Config
+          api = boto3.client("lambda", config=Config(retries={"max_attempts": 1}, read_timeout=50))
+          s3 = boto3.client("s3")
+          env, last = os.environ, {}
+
+          def count(what, site=""):
+              r = api.invoke(FunctionName=env["API"], Payload=json.dumps({"count": what, "site": site}))
+              body = json.loads(r["Payload"].read())
+              if "FunctionError" in r:
+                  raise RuntimeError(f"{what} {site}: {body}")
+              return body
+
+          def put(bucket, folder, files, always, seconds):
+              for name, body in files.items():
+                  key = folder + name
+                  same = re.sub(r'"counted":"[^"]*",', "", body, count=1)
+                  if not always and last.get((bucket, key)) == same:
+                      continue
+                  s3.put_object(Bucket=bucket, Key=key, Body=body.encode(), ContentType="application/json",
+                                CacheControl=f"public, max-age={seconds // 2}, s-maxage={seconds}")
+                  last[(bucket, key)] = same
 
           def handler(event, context):
-              for days in (7, 30, 92):
-                  answer = api.invoke(FunctionName=os.environ["API"],
-                                      Payload=json.dumps({"freshReading": "krm-demo.org", "days": days}))
-                  if "FunctionError" in answer:
-                      raise RuntimeError(answer["Payload"].read().decode())
-                  s3.put_object(Bucket=os.environ["BUCKET"], Key=f"krm-demo-org-tips/reading/{days}.json",
-                                Body=json.loads(answer["Payload"].read())["body"].encode(),
-                                ContentType="application/json", CacheControl="max-age=0, s-maxage=30")
-  FreshSchedule:
+              sites = count("sites")["sites"]
+              if event.get("every") == "hour":
+                  for site in sites:
+                      put(env["READY"], f"ready/{site}/", count("ready", site)["files"], True, 600)
+                  return
+              put(env["PRIVATE"], "krm-demo-org-tips/reading/", count("fresh", "krm-demo.org")["files"], False, 30)
+              if env["PREVIEW"] in sites:
+                  put(env["READY"], f"ready/{env['PREVIEW']}/", count("ready", env["PREVIEW"])["files"], False, 30)
+  # A run that failed is not repeated: the next one comes by itself.
+  FilesOnce:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref Files
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 0
+      MaximumEventAgeInSeconds: 60
+  EveryHour:
     Type: AWS::Events::Rule
     Properties:
-      Name: ai-sites-visits-fresh-reading
-      Description: Every minute, the owner's reading times
+      Name: ai-sites-visits-every-hour
+      Description: The ready files of all sites
+      ScheduleExpression: cron(2 * * * ? *)
+      Targets:
+        - { Id: files, Arn: !GetAtt Files.Arn, Input: '{"every": "hour"}' }
+  EveryMinute:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: ai-sites-visits-every-minute
+      Description: The fresh reading times for the owner, the files of the preview
       ScheduleExpression: rate(1 minute)
       Targets:
-        - { Id: fresh, Arn: !GetAtt Fresh.Arn }
-  FreshPermission:
+        - { Id: files, Arn: !GetAtt Files.Arn, Input: '{"every": "minute"}' }
+  HourMayRun:
     Type: AWS::Lambda::Permission
-    Properties:
-      FunctionName: !Ref Fresh
-      Action: lambda:InvokeFunction
-      Principal: events.amazonaws.com
-      SourceArn: !GetAtt FreshSchedule.Arn
+    Properties: { FunctionName: !Ref Files, Action: 'lambda:InvokeFunction', Principal: events.amazonaws.com, SourceArn: !GetAtt EveryHour.Arn }
+  MinuteMayRun:
+    Type: AWS::Lambda::Permission
+    Properties: { FunctionName: !Ref Files, Action: 'lambda:InvokeFunction', Principal: events.amazonaws.com, SourceArn: !GetAtt EveryMinute.Arn }
 
   # Two alarms to the owner's mail (the topic and the address are in infra/github.yaml, not here).
   ManyRequests:
@@ -354,6 +417,22 @@ Resources:
       Period: 3600
       EvaluationPeriods: 1
       Threshold: 50000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub 'arn:aws:sns:us-east-1:${AWS::AccountId}:ai-sites-visits-alarms']
+  FilesStuck:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: ai-sites-visits-files-stuck
+      AlarmDescription: The ready files were not renewed for 30 minutes, readers see old numbers
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - { Name: FunctionName, Value: !Ref Files }
+      Statistic: Sum
+      Period: 1800
+      EvaluationPeriods: 1
+      Threshold: 20
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Sub 'arn:aws:sns:us-east-1:${AWS::AccountId}:ai-sites-visits-alarms']
