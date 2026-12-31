@@ -62,6 +62,7 @@ Resources:
                   - cloudformation:DescribeStacks
                   - cloudformation:ExecuteChangeSet
                   - cloudformation:GetTemplate
+                  - cloudformation:GetTemplateSummary
                 Resource: !Sub arn:aws:cloudformation:us-east-1:${AWS::AccountId}:stack/ai-sites-visits/*
               - Sid: OnlyThroughCloudFormation
                 Effect: Allow
