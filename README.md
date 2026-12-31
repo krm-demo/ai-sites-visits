@@ -23,7 +23,8 @@ Free to use under the [Apache License 2.0](LICENSE); please keep the [NOTICE](NO
   and device type as request headers, so the sites' own CloudFront distributions need no change, and sites in other
   AWS accounts can use it too.
 - **The site is the page's `Origin`** — the browser sets it, the query cannot choose it. Only registered origins are
-  counted; GitHub Pages previews, local files and foreign pages are not.
+  counted; local files and foreign pages are not. A preview, such as krm-demo.github.io,
+  is a site of its own, so trying a page out does not raise the numbers of the real one.
 - **Robots** (by User-Agent) and automated browsers (`navigator.webdriver`) are not counted.
 - **A day** is the site's own day: each site has its time zone.
 - **A version** is whatever the site calls its build (`v0.4.0.7`, a publish time): the beacon sends it, so the numbers
