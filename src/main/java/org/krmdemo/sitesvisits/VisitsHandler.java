@@ -15,7 +15,8 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
 /**
  * AWS Lambda entry point (function URL, payload format 2.0):
- * {@code org.krmdemo.sitesvisits.VisitsHandler::handleRequest}.
+ * {@code org.krmdemo.sitesvisits.VisitsHandler::handleRequest}. Invoked directly with
+ * {@code {"freshReading": "<site id>", "days": 30}} it answers {@link VisitsApi#freshReading}.
  *
  * <p>Everything heavy is created once, in the static initializer: with SnapStart that work is part of the snapshot,
  * so a cold start does not repeat it. Environment: {@code TABLE} (DynamoDB table name), {@code AWS_REGION} (set by Lambda).
@@ -33,6 +34,11 @@ public final class VisitsHandler implements RequestHandler<Map<String, Object>, 
 
     @Override
     public Map<String, Object> handleRequest(Map<String, Object> event, Context context) {
+        // The schedule of infra/visits-api.yaml invokes the function directly. A request through the function URL always has
+        // "requestContext" and cannot add a field of its own beside it.
+        if (event.get("freshReading") instanceof String site && !event.containsKey("requestContext")) {
+            return Map.of("body", API.freshReading(site, ((Number) event.get("days")).intValue()));
+        }
         Map<String, String> headers = lowerCase(strings(event.get("headers")));
         Map<String, String> query = strings(event.get("queryStringParameters"));
         String path = event.get("rawPath") instanceof String p ? p : "/";

@@ -1,6 +1,8 @@
 name: Build
 
 # Every push and pull request: compile, run the tests, keep the Lambda jar as an artifact.
+# On main also: update the stack ai-sites-visits with it, register the preview of krm-demo.org, look whether it answers.
+# GitHub signs in to AWS through OIDC with the narrow role of infra/github.yaml, no keys are stored.
 on:
   push:
   pull_request:
@@ -19,14 +21,52 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Test the beacon scripts
+        run: node --test src/test/js/*.test.js
       - name: Build and test
         run: mvn -B verify
       - name: Check the CloudFormation template
         run: |
           pip install --quiet cfn-lint
-          cfn-lint infra/visits-api.yaml
+          cfn-lint infra/*.yaml
       - uses: actions/upload-artifact@v4
         with:
           name: ai-sites-visits-jar
           path: target/ai-sites-visits.jar
           retention-days: 14
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # a short-lived AWS session through OIDC
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ai-sites-visits-jar
+          path: target
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::560574854768:role/ai-sites-visits-github-deploy
+          aws-region: us-east-1
+      - name: Update the stack
+        run: scripts/deploy.sh
+      # The preview of krm-demo.org is a site of its own, to try things: its numbers never mix with those of the live site.
+      - name: Register the preview
+        run: LEAST=1 REFRESH=60 scripts/add-site.sh krm-demo.github.io America/New_York https://krm-demo.github.io
+      - name: Does it answer?
+        run: |
+          api=https://visits.krm-demo.org
+          curl -fsS --retry 5 --retry-all-errors "$api/health"; echo
+          for path in "totals?site=krm-demo.org" "summary?site=krm-demo.org&days=30" "reading?site=krm-demo.org&days=30" "stats?site=krm-demo.org&days=92"; do
+            for i in 1 2; do
+              curl -fsS -o /dev/null -w "%{http_code} %{time_total} s, %{size_download} bytes, %header{x-cache}: /$path\n" "$api/$path"
+            done
+          done | tee -a "$GITHUB_STEP_SUMMARY"
+          curl -fsS "$api/reading.js" | grep -q globalPrivacyControl

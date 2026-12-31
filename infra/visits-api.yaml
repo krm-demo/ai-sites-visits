@@ -21,10 +21,19 @@ Parameters:
   CodeKey:
     Type: String
     Description: S3 key of the jar; a new key publishes a new Lambda version
+  WatchedDistributionId:
+    Type: String
+    Default: E3QPJMC44SZLZV
+    Description: CloudFront distribution of krm-demo.org, whose requests per hour are watched
+  PrivateBucket:
+    Type: String
+    Default: private-site-bucket-ocxbvgmg0xij
+    Description: Bucket of private.krm-demo.org (krm-demo/ai-plans-instr), for the owner's fresh reading times
 
 Resources:
   # One table for all sites. Registry: pk = "SITE", sk = <site id>. Counters: pk = "<site id>#<day>",
-  # sk = "country|region|city|device|os|browser|lang", n, lat, lon. No IP address, no cookie.
+  # sk = "country|region|city|device|os|browser|lang|version|page", n, lat, lon. No IP address, no cookie.
+  # Ready totals, reading times and kept answers: VisitsStore.java.
   Table:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
@@ -50,6 +59,8 @@ Resources:
           - Effect: Allow
             Principal: { Service: lambda.amazonaws.com }
             Action: sts:AssumeRole
+      # The most that it may ever do; made by infra/github.yaml, so that no deploy can widen it.
+      PermissionsBoundary: !Sub arn:aws:iam::${AWS::AccountId}:policy/ai-sites-visits-lambda-limit
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
@@ -58,19 +69,21 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
-                Action: [dynamodb:UpdateItem, dynamodb:Query]
+                Action: [dynamodb:UpdateItem, dynamodb:Query, dynamodb:GetItem]
                 Resource: !GetAtt Table.Arn
 
   Function:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: ai-sites-visits-api
-      Description: Shared visits API (hit, stats, visits.js)
+      Description: Shared visits API (views, totals, reading times and their scripts)
       Runtime: java21
       Architectures: [arm64]
       Handler: org.krmdemo.sitesvisits.VisitsHandler::handleRequest
-      MemorySize: 512
+      MemorySize: 1024
       Timeout: 10
+      # A ceiling for a flood of requests: the other functions of the account keep their share. About 500 requests a second.
+      ReservedConcurrentExecutions: 50
       Role: !GetAtt FunctionRole.Arn
       Code:
         S3Bucket: !Ref CodeBucket
@@ -122,6 +135,24 @@ Resources:
 
   # Its own CloudFront: it adds the visitor's country, region, city, coordinates and device type
   # (CloudFront-Viewer-*, CloudFront-Is-*-Viewer headers), so the sites' own distributions need no change.
+  # Answers that are the same for every reader of a site. How long they are kept says the Lambda (Cache-Control); an error
+  # says no-store. Origin is part of the key: it decides whose numbers they are.
+  SharedAnswers:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: ai-sites-visits-shared-answers
+        Comment: GET answers of ai-sites-visits that every reader of a site shares
+        MinTTL: 0
+        DefaultTTL: 0
+        MaxTTL: 3600
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
+          CookiesConfig: { CookieBehavior: none }
+          HeadersConfig: { HeaderBehavior: whitelist, Headers: [Origin] }
+          QueryStringsConfig: { QueryStringBehavior: whitelist, QueryStrings: [days, site, page] }
+
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -146,6 +177,55 @@ Resources:
           Compress: true
           CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad          # Managed-CachingDisabled
           OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
+        CacheBehaviors:
+          - PathPattern: /totals
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: !Ref SharedAnswers
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
+          - PathPattern: /stats
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: !Ref SharedAnswers
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
+          - PathPattern: /summary
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: !Ref SharedAnswers
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
+          - PathPattern: /reading
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: !Ref SharedAnswers
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
+          - PathPattern: /visits.js
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: !Ref SharedAnswers
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
+          - PathPattern: /reading.js
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: !Ref SharedAnswers
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
         ViewerCertificate:
           AcmCertificateArn: !Ref Certificate
           SslSupportMethod: sni-only
@@ -187,6 +267,112 @@ Resources:
       AliasTarget:
         DNSName: !GetAtt Distribution.DomainName
         HostedZoneId: Z2FDTNDATAQYW2
+
+  # The owner's reading times: every minute the numbers of this moment go to the folder of the private repository
+  # krm-demo/krm-demo-org-tips on private.krm-demo.org, which only its readers can open after they sign in with GitHub.
+  # The public answer (/reading) is counted once an hour at most and has nothing to do with it.
+  FreshRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      PermissionsBoundary: !Sub arn:aws:iam::${AWS::AccountId}:policy/ai-sites-visits-lambda-limit
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: ask-and-put
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Ref LiveAlias
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub arn:aws:s3:::${PrivateBucket}/krm-demo-org-tips/reading/*
+  Fresh:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: ai-sites-visits-fresh-reading
+      Description: Puts the reading times of this moment on private.krm-demo.org, for the owner
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 256
+      Timeout: 40
+      Role: !GetAtt FreshRole.Arn
+      Environment:
+        Variables:
+          API: !Ref LiveAlias
+          BUCKET: !Ref PrivateBucket
+      Code:
+        ZipFile: |
+          import boto3, json, os
+          api, s3 = boto3.client("lambda"), boto3.client("s3")
+
+          def handler(event, context):
+              for days in (7, 30, 92):
+                  answer = api.invoke(FunctionName=os.environ["API"],
+                                      Payload=json.dumps({"freshReading": "krm-demo.org", "days": days}))
+                  if "FunctionError" in answer:
+                      raise RuntimeError(answer["Payload"].read().decode())
+                  s3.put_object(Bucket=os.environ["BUCKET"], Key=f"krm-demo-org-tips/reading/{days}.json",
+                                Body=json.loads(answer["Payload"].read())["body"].encode(),
+                                ContentType="application/json", CacheControl="max-age=0, s-maxage=30")
+  FreshSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: ai-sites-visits-fresh-reading
+      Description: Every minute, the owner's reading times
+      ScheduleExpression: rate(1 minute)
+      Targets:
+        - { Id: fresh, Arn: !GetAtt Fresh.Arn }
+  FreshPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Fresh
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt FreshSchedule.Arn
+
+  # Two alarms to the owner's mail (the topic and the address are in infra/github.yaml, not here).
+  ManyRequests:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: ai-sites-visits-many-requests
+      AlarmDescription: krm-demo.org got more than 50 000 requests in an hour
+      Namespace: AWS/CloudFront
+      MetricName: Requests
+      Dimensions:
+        - { Name: DistributionId, Value: !Ref WatchedDistributionId }
+        - { Name: Region, Value: Global }
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 50000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub 'arn:aws:sns:us-east-1:${AWS::AccountId}:ai-sites-visits-alarms']
+  Refused:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: ai-sites-visits-refused
+      AlarmDescription: The visits API refused more than 100 requests in 5 minutes, some visits are not counted
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - { Name: FunctionName, Value: !Ref Function }
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 100
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub 'arn:aws:sns:us-east-1:${AWS::AccountId}:ai-sites-visits-alarms']
 
 Outputs:
   ApiUrl:

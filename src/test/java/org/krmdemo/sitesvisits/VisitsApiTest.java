@@ -168,22 +168,13 @@ class VisitsApiTest {
 
     @Test
     void failuresAnswerJson500() {
-        VisitsStore broken = new VisitsStore() {
-            @Override
-            public List<Site> sites() {
-                return store.sites();
-            }
-
-            @Override
-            public void increment(String pk, String sk, Double lat, Double lon) {
-                store.increment(pk, sk, lat, lon);
-            }
-
+        MemoryStore broken = new MemoryStore() {
             @Override
             public List<Row> rows(String pk) {
                 throw new IllegalStateException("DynamoDB is down");
             }
         };
+        broken.sites.addAll(store.sites);
         var r = new VisitsApi(broken, now::get).handle("GET", "/stats", Map.of(), Map.of("site", "krm-demo.org"));
         assertEquals(500, r.status());
         assertEquals("{\"error\":\"internal error\",\"help\":\"/help\"}", r.body());

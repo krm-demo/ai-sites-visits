@@ -2,7 +2,7 @@
  * ai-sites-visits beacon — https://github.com/krm-demo/ai-sites-visits (Apache License 2.0)
  *
  * Include once per page:
- *   <script src="https://visits.krm-demo.org/visits.js" defer></script>
+ *   <script src="https://visits.krm-demo.org/visits.js" async></script>
  * Count visits per site version too (either attribute):
  *   data-version="v1.2.3"                    the version itself, written into the page by the build
  *   data-version-json="build-site.json"      a JSON file next to the page with a "version" field
