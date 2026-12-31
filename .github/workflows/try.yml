@@ -3,20 +3,36 @@ on: { push: { branches: ['claude/check-from-a-page'] } }
 permissions: { contents: read }
 jobs:
   try:
-    strategy: { matrix: { n: [1,2,3,4] } }
     runs-on: ubuntu-latest
     steps:
       - run: |
-          U=https://visits.krm-demo.org/ready/krm-demo.github.io/totals.json; U2=https://visits.krm-demo.org/ready/krm-demo.github.io/reading-30.json; O='Origin: https://krm-demo.github.io'
-          show() { grep -iE "x-cache|pop|access|^age|^vary|^date" | tr -d '\r' | tr '\n' '|'; echo; }
-          echo "== ${{ matrix.n }}"
-          for u in $U $U2 $U; do
-          echo "plain  $(curl -s -D - -o /dev/null -H "$O" $u | show)"
-          echo "accept $(curl -s -D - -o /dev/null -H "$O" -H 'Accept-Encoding: gzip, deflate, br, zstd' $u | show)"
-          echo "gzip   $(curl -s -D - -o /dev/null -H "$O" -H 'Accept-Encoding: gzip' $u | show)"
-          echo "ident  $(curl -s -D - -o /dev/null -H "$O" -H 'Accept-Encoding: identity' $u | show)"
-          echo "prio   $(curl -s -D - -o /dev/null -H "$O" -H 'priority: u=1, i' $u | show)"
-          echo "sfetch $(curl -s -D - -o /dev/null -H "$O" -H 'sec-fetch-mode: cors' -H 'sec-fetch-dest: empty' -H 'sec-fetch-site: cross-site' $u | show)"
-          done
-          timeout 40 google-chrome --headless=new --disable-gpu --enable-logging=stderr --timeout=9000 --dump-dom https://krm-demo.github.io/krm-demo-org-site/reading.html > d.html 2> e.txt || true
-          echo "chrome: $(grep -ic 'blocked by CORS' e.txt)"
+          cat > load.py <<'P'
+          import http.client, ssl, threading, time, collections, sys
+          O='https://krm-demo.github.io'
+          def run(name, host, path, n, people, headers={}):
+              times=[]; codes=collections.Counter(); lock=threading.Lock(); left=[n]
+              def reader():
+                  c=http.client.HTTPSConnection(host, timeout=20)
+                  while True:
+                      with lock:
+                          if left[0]<=0: return
+                          left[0]-=1
+                      t=time.time()
+                      try:
+                          c.request('GET', path, headers=headers); r=c.getresponse(); r.read(); code=r.status
+                      except Exception as e:
+                          code=type(e).__name__; c.close(); c=http.client.HTTPSConnection(host, timeout=20)
+                      with lock: times.append(time.time()-t); codes[code]+=1
+              t0=time.time(); ts=[threading.Thread(target=reader) for _ in range(people)]
+              [t.start() for t in ts]; [t.join() for t in ts]; d=time.time()-t0; times.sort()
+              q=lambda p: round(1000*times[min(len(times)-1,int(len(times)*p))])
+              print(f'== {name}: {n} requests, {people} at once, {n/d:.0f}/s, codes {dict(codes)}, median {q(.5)} ms, p90 {q(.9)} ms, p99 {q(.99)} ms, max {q(1)} ms', flush=True)
+          UA={'User-Agent':'krm-demo-load-test curl'}
+          run('main page', 'krm-demo.org', '/', 3000, 60, UA)
+          run('article', 'krm-demo.org', '/torricelli.ru.html', 2000, 60, UA)
+          run('ready totals', 'visits.krm-demo.org', '/ready/krm-demo.org/totals.json', 3000, 60, {**UA,'Origin':O})
+          run('ready summary', 'visits.krm-demo.org', '/ready/krm-demo.org/summary-30.json', 2000, 60, {**UA,'Origin':O})
+          run('old stats', 'visits.krm-demo.org', '/stats?days=30', 1000, 40, {**UA,'Origin':O})
+          run('hit', 'visits.krm-demo.org', '/hit?v=load-test&l=ru&p=%2Fvisits.html', 600, 30, {**UA,'Origin':O})
+          P
+          python3 load.py
