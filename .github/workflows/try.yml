@@ -3,20 +3,20 @@ on: { push: { branches: ['claude/check-from-a-page'] } }
 permissions: { contents: read }
 jobs:
   try:
+    strategy: { matrix: { n: [1,2,3,4] } }
     runs-on: ubuntu-latest
     steps:
       - run: |
-          for n in 1 2; do
-          timeout 40 google-chrome --headless=new --disable-gpu --enable-logging=stderr --log-net-log=net.json --timeout=9000 --dump-dom https://krm-demo.github.io/krm-demo-org-site/reading.html > d.html 2> e.txt || true
-          echo "== $n"; grep -i "console" e.txt | cut -c1-300; grep -o 'id="site-visits".\{0,260\}' d.html
-          python3 - <<'P'
-          import json,re
-          t=open('net.json').read()
-          try: d=json.loads(t)
-          except Exception: d=json.loads(t.rstrip().rstrip(',')+']}')
-          names={v:k for k,v in d['constants']['logEventTypes'].items()}
-          ids={e['source']['id'] for e in d['events'] if 'visits.krm-demo.org/re' in json.dumps(e.get('params',{}))}
-          for e in d['events']:
-              if e['source']['id'] in ids and re.search('HEADERS|JOB_STREAM|QUIC|CORS|REDIRECT',names[e['type']]): print(names[e['type']],json.dumps(e.get('params',{}))[:900])
-          P
+          U=https://visits.krm-demo.org/ready/krm-demo.github.io/totals.json; U2=https://visits.krm-demo.org/ready/krm-demo.github.io/reading-30.json; O='Origin: https://krm-demo.github.io'
+          show() { grep -iE "x-cache|pop|access|^age|^vary|^date" | tr -d '\r' | tr '\n' '|'; echo; }
+          echo "== ${{ matrix.n }}"
+          for u in $U $U2 $U; do
+          echo "plain  $(curl -s -D - -o /dev/null -H "$O" $u | show)"
+          echo "accept $(curl -s -D - -o /dev/null -H "$O" -H 'Accept-Encoding: gzip, deflate, br, zstd' $u | show)"
+          echo "gzip   $(curl -s -D - -o /dev/null -H "$O" -H 'Accept-Encoding: gzip' $u | show)"
+          echo "ident  $(curl -s -D - -o /dev/null -H "$O" -H 'Accept-Encoding: identity' $u | show)"
+          echo "prio   $(curl -s -D - -o /dev/null -H "$O" -H 'priority: u=1, i' $u | show)"
+          echo "sfetch $(curl -s -D - -o /dev/null -H "$O" -H 'sec-fetch-mode: cors' -H 'sec-fetch-dest: empty' -H 'sec-fetch-site: cross-site' $u | show)"
           done
+          timeout 40 google-chrome --headless=new --disable-gpu --enable-logging=stderr --timeout=9000 --dump-dom https://krm-demo.github.io/krm-demo-org-site/reading.html > d.html 2> e.txt || true
+          echo "chrome: $(grep -ic 'blocked by CORS' e.txt)"
