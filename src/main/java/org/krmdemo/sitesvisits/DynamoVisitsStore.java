@@ -36,7 +36,8 @@ public final class DynamoVisitsStore implements VisitsStore {
             if (o != null && o.hasSs()) {
                 origins.addAll(o.ss());
             }
-            sites.add(new Site(item.get("sk").s(), origins, zone(item.get("zone"))));
+            sites.add(new Site(item.get("sk").s(), origins, zone(item.get("zone")),
+                item.containsKey("least") ? (int) number(item.get("least")) : Site.LEAST_READERS));
         }
         return sites;
     }
@@ -68,6 +69,50 @@ public final class DynamoVisitsStore implements VisitsStore {
             rows.add(new Row(item.get("sk").s(), number(item.get("n")), decimal(item.get("lat")), decimal(item.get("lon"))));
         }
         return rows;
+    }
+
+    @Override
+    public void add(String pk, String sk, Map<String, Long> numbers) {
+        update("ADD ", " ", pk, sk, numbers);
+    }
+
+    @Override
+    public void set(String pk, String sk, Map<String, Long> numbers) {
+        update("SET ", " = ", pk, sk, numbers);
+    }
+
+    private void update(String verb, String between, String pk, String sk, Map<String, Long> numbers) {
+        Map<String, String> names = new HashMap<>();
+        Map<String, AttributeValue> values = new HashMap<>();
+        List<String> parts = new ArrayList<>();
+        numbers.forEach((name, n) -> {
+            String i = Integer.toString(parts.size());
+            names.put("#" + i, name);
+            values.put(":" + i, AttributeValue.fromN(n.toString()));
+            parts.add("#" + i + between + ":" + i);
+        });
+        db.updateItem(UpdateItemRequest.builder()
+            .tableName(table)
+            .key(Map.of("pk", AttributeValue.fromS(pk), "sk", AttributeValue.fromS(sk)))
+            .updateExpression(verb + String.join(", ", parts))
+            .expressionAttributeNames(names)
+            .expressionAttributeValues(values)
+            .build());
+    }
+
+    @Override
+    public List<Numbers> numbers(String pk) {
+        List<Numbers> out = new ArrayList<>();
+        for (Map<String, AttributeValue> item : query(pk)) {
+            Map<String, Long> values = new HashMap<>();
+            item.forEach((name, v) -> {
+                if (v.n() != null) {
+                    values.put(name, Long.parseLong(v.n()));
+                }
+            });
+            out.add(new Numbers(item.get("sk").s(), values));
+        }
+        return out;
     }
 
     private List<Map<String, AttributeValue>> query(String pk) {

@@ -1,0 +1,274 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  ai-sites-visits-github: lets GitHub Actions deploy the stack ai-sites-visits, without stored AWS keys, and holds the
+  alarm topic with the owner's mail address. Created and changed only by the owner; no workflow can change it.
+
+# Who does what:
+#   GitHub, main of krm-demo/ai-sites-visits -> Role: uploads the jar, asks CloudFormation to update the stack, registers sites
+#   CloudFormation                           -> StackRole: changes the parts of that stack; cannot delete the table or touch
+#                                               its data, the domain or the certificate
+#   the two Lambdas                          -> their own roles in infra/visits-api.yaml, never more than LambdaLimit
+
+Parameters:
+  DistributionId:
+    Type: String
+    Default: E3KWTKURZYTVTJ
+    Description: The CloudFront distribution of the stack ai-sites-visits
+  PrivateBucket:
+    Type: String
+    Default: private-site-bucket-ocxbvgmg0xij
+  AlarmEmail:
+    Type: String
+    NoEcho: true
+    Description: Where the alarms go. AWS sends one mail there with a link that has to be opened.
+
+Resources:
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: ai-sites-visits-github-deploy
+      Description: GitHub Actions of krm-demo/ai-sites-visits (main only) update the stack ai-sites-visits through CloudFormation
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              # The provider exists already: infra/github-oidc-role.yaml of krm-demo/ai-plans-instr made it.
+              Federated: !Sub arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                # Exactly main: not another branch, not a pull request, not a fork. GitHub has two spellings of it.
+                token.actions.githubusercontent.com:sub:
+                  - repo:krm-demo/ai-sites-visits:ref:refs/heads/main
+                  - repo:krm-demo@149853618/ai-sites-visits@1482107681:ref:refs/heads/main
+      Policies:
+        - PolicyName: update-the-stack
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: Jar
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub arn:aws:s3:::ai-sites-visits-artifacts-${AWS::AccountId}/lambda/*
+              - Sid: Stack
+                Effect: Allow
+                Action:
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStacks
+                  - cloudformation:ExecuteChangeSet
+                  - cloudformation:GetTemplate
+                Resource: !Sub arn:aws:cloudformation:us-east-1:${AWS::AccountId}:stack/ai-sites-visits/*
+              - Sid: OnlyThroughCloudFormation
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt StackRole.Arn
+                Condition: { StringEquals: { iam:PassedToService: cloudformation.amazonaws.com } }
+              # The list of sites and nothing else in the table: no counter can be read or written.
+              - Sid: Sites
+                Effect: Allow
+                Action: dynamodb:PutItem
+                Resource: !Sub arn:aws:dynamodb:us-east-1:${AWS::AccountId}:table/sites-visits
+                Condition: { 'ForAllValues:StringEquals': { dynamodb:LeadingKeys: [SITE] } }
+
+  # Only CloudFormation can wear it.
+  StackRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: ai-sites-visits-cloudformation
+      Description: CloudFormation changes the parts of the stack ai-sites-visits
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudformation.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: parts-of-the-stack
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: Jar
+                Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub arn:aws:s3:::ai-sites-visits-artifacts-${AWS::AccountId}/lambda/*
+              - Sid: Lambda
+                Effect: Allow
+                Action:
+                  - lambda:AddPermission
+                  - lambda:CreateAlias
+                  - lambda:CreateFunction
+                  - lambda:DeleteFunctionConcurrency
+                  - lambda:DeleteFunctionEventInvokeConfig
+                  - lambda:Get*
+                  - lambda:List*
+                  - lambda:PublishVersion
+                  - lambda:PutFunctionConcurrency
+                  - lambda:PutFunctionEventInvokeConfig
+                  - lambda:RemovePermission
+                  - lambda:TagResource
+                  - lambda:UpdateAlias
+                  - lambda:UpdateFunctionCode
+                  - lambda:UpdateFunctionConfiguration
+                  - lambda:UpdateFunctionEventInvokeConfig
+                  - lambda:UpdateFunctionUrlConfig
+                Resource: !Sub arn:aws:lambda:us-east-1:${AWS::AccountId}:function:ai-sites-visits-*
+              # A new version replaces the old one. Of the API only versions: the function itself has no ":" after its name.
+              - Sid: OldVersion
+                Effect: Allow
+                Action: lambda:DeleteFunction
+                Resource:
+                  - !Sub arn:aws:lambda:us-east-1:${AWS::AccountId}:function:ai-sites-visits-api:*
+                  - !Sub arn:aws:lambda:us-east-1:${AWS::AccountId}:function:ai-sites-visits-files
+              - Sid: LambdasWearTheirRoles
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/ai-sites-visits-F*
+                Condition: { StringEquals: { iam:PassedToService: lambda.amazonaws.com } }
+              - Sid: ReadTheRoles
+                Effect: Allow
+                Action: [iam:GetRole, iam:GetRolePolicy, iam:ListAttachedRolePolicies, iam:ListRolePolicies]
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/ai-sites-visits-F*
+              # The rights of the Lambdas may change, but only while LambdaLimit holds.
+              - Sid: ChangeTheRolesWithinTheLimit
+                Effect: Allow
+                Action: [iam:CreateRole, iam:DeleteRolePolicy, iam:PutRolePermissionsBoundary, iam:PutRolePolicy]
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/ai-sites-visits-F*
+                Condition: { StringEquals: { iam:PermissionsBoundary: !Ref LambdaLimit } }
+              - Sid: OnlyTheLogPolicy
+                Effect: Allow
+                Action: iam:AttachRolePolicy
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/ai-sites-visits-F*
+                Condition:
+                  ArnEquals: { iam:PolicyARN: arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole }
+              - Sid: DeleteTheRoleOfTheSecondLambda
+                Effect: Allow
+                Action: [iam:DeleteRole, iam:DetachRolePolicy]
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/ai-sites-visits-FilesRole-*
+              # The settings of the table; no right to read, write or delete.
+              - Sid: Table
+                Effect: Allow
+                Action:
+                  - dynamodb:Describe*
+                  - dynamodb:GetResourcePolicy
+                  - dynamodb:ListTagsOfResource
+                  - dynamodb:UpdateContinuousBackups
+                  - dynamodb:UpdateTable
+                Resource: !Sub arn:aws:dynamodb:us-east-1:${AWS::AccountId}:table/sites-visits
+              # The bucket of the ready files; no right to read, write or delete a file.
+              - Sid: ReadyBucket
+                Effect: Allow
+                Action:
+                  - s3:CreateBucket
+                  - s3:DeleteBucketPolicy
+                  - s3:GetAccelerateConfiguration
+                  - s3:GetAnalyticsConfiguration
+                  - s3:GetBucket*
+                  - s3:GetEncryptionConfiguration
+                  - s3:GetIntelligentTieringConfiguration
+                  - s3:GetInventoryConfiguration
+                  - s3:GetLifecycleConfiguration
+                  - s3:GetMetricsConfiguration
+                  - s3:GetReplicationConfiguration
+                  - s3:ListBucket
+                  - s3:ListTagsForResource
+                  - s3:PutBucketPolicy
+                  - s3:PutBucketPublicAccessBlock
+                  - s3:PutBucketTagging
+                  - s3:TagResource
+                Resource: !Sub arn:aws:s3:::ai-sites-visits-ready-${AWS::AccountId}
+              - Sid: Site
+                Effect: Allow
+                Action:
+                  - cloudfront:GetDistribution
+                  - cloudfront:GetDistributionConfig
+                  - cloudfront:ListTagsForResource
+                  - cloudfront:UpdateDistribution
+                Resource: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${DistributionId}
+              - Sid: Schedule
+                Effect: Allow
+                Action:
+                  - events:DeleteRule
+                  - events:DescribeRule
+                  - events:ListTargetsByRule
+                  - events:PutRule
+                  - events:PutTargets
+                  - events:RemoveTargets
+                Resource: !Sub arn:aws:events:us-east-1:${AWS::AccountId}:rule/ai-sites-visits-*
+              - Sid: Alarms
+                Effect: Allow
+                Action:
+                  - cloudwatch:DeleteAlarms
+                  - cloudwatch:DescribeAlarms
+                  - cloudwatch:ListTagsForResource
+                  - cloudwatch:PutMetricAlarm
+                Resource: !Sub arn:aws:cloudwatch:us-east-1:${AWS::AccountId}:alarm:ai-sites-visits-*
+              # AWS has no names for these, so "*": the cache rules of CloudFront (AWS refuses to delete one in use) and the
+              # keys with which CloudFront opens the Lambda and the bucket.
+              - Sid: WithoutNames
+                Effect: Allow
+                Action:
+                  - cloudfront:CreateCachePolicy
+                  - cloudfront:CreateOriginAccessControl
+                  - cloudfront:DeleteCachePolicy
+                  - cloudfront:DeleteOriginAccessControl
+                  - cloudfront:GetCachePolicy
+                  - cloudfront:GetCachePolicyConfig
+                  - cloudfront:GetOriginAccessControl
+                  - cloudfront:UpdateCachePolicy
+                  - cloudfront:UpdateOriginAccessControl
+                Resource: '*'
+
+  # The most that the Lambdas may ever do, whatever infra/visits-api.yaml says. Only the owner changes it.
+  LambdaLimit:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: ai-sites-visits-lambda-limit
+      Description: The most that the Lambdas of ai-sites-visits may ever do
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: [dynamodb:Query, dynamodb:UpdateItem]
+            Resource: !Sub arn:aws:dynamodb:us-east-1:${AWS::AccountId}:table/sites-visits
+          - Effect: Allow
+            Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+            Resource: !Sub arn:aws:logs:us-east-1:${AWS::AccountId}:log-group:/aws/lambda/ai-sites-visits-*
+          - Effect: Allow
+            Action: lambda:InvokeFunction
+            Resource: !Sub arn:aws:lambda:us-east-1:${AWS::AccountId}:function:ai-sites-visits-api:live
+          - Effect: Allow
+            Action: s3:PutObject
+            Resource:
+              - !Sub arn:aws:s3:::ai-sites-visits-ready-${AWS::AccountId}/ready/*
+              - !Sub arn:aws:s3:::${PrivateBucket}/krm-demo-org-tips/reading/*
+
+  Alarms:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: ai-sites-visits-alarms
+      Subscription:
+        - { Protocol: email, Endpoint: !Ref AlarmEmail }
+  AlarmsMayBeSent:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref Alarms]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudwatch.amazonaws.com }
+            Action: sns:Publish
+            Resource: !Ref Alarms
+            Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } }
+
+Outputs:
+  RoleArn:
+    Value: !GetAtt Role.Arn
+  StackRoleArn:
+    Value: !GetAtt StackRole.Arn

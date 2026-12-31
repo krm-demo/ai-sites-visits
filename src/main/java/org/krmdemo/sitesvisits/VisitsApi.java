@@ -6,18 +6,18 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 
 /**
  * The visits API, independent of AWS Lambda (so it can be tested without it).
@@ -27,10 +27,13 @@ import java.util.function.Supplier;
  *       never from the query, so no page can write into another site's numbers. Answers 204.</li>
  *   <li>{@code GET /stats?days=N} (1–92) — daily rows of the site of the {@code Origin} header
  *       (or of {@code ?site=<id>} when there is no Origin, for reading by hand).</li>
- *   <li>{@code GET /visits.js} — the beacon script a site includes with one line.</li>
+ *   <li>{@code GET /read?p=<path>&l=<lang>&k=<key>&t=<time>&s=<sections>} — how long the sections of a page were on the
+ *       screen; the site is that of the {@code Origin}. Answers 204.</li>
+ *   <li>{@code GET /visits.js}, {@code GET /reading.js} — the beacon scripts, a line each to include.</li>
  *   <li>{@code GET /health} — "ok".</li>
  *   <li>{@code GET /help} (also {@code /}) — this list as JSON.</li>
  * </ul>
+ * Readers get the numbers as ready files, which {@link #ready} counts on a schedule; no request counts them.
  * The same paths also work with an {@code /api} prefix. Errors are JSON: {@code {"error":"...","help":"/help"}}
  * with 400 (wrong or unknown parameter), 404, 405 or 500; behind CloudFront a method other than GET, HEAD, OPTIONS
  * never gets here (CloudFront answers 403). {@code /hit} always answers 204: the beacon never reads it.
@@ -43,7 +46,13 @@ public final class VisitsApi {
 
     static final int MAX_DAYS = 92;
     static final int DEFAULT_DAYS = 30;
+    /** The most rows that {@code /stats} answers: Lambda refuses to answer more than 6 MB. */
+    static final int MAX_ROWS = 20_000;
     static final Set<String> STATS_PARAMS = Set.of("days", "site");
+    /** The periods of the ready files, days. */
+    static final List<Integer> PERIODS = List.of(7, 30, MAX_DAYS);
+    /** {@code /stats} is the same for everybody: CloudFront keeps it for an hour. */
+    static final String SHARED = "public, max-age=600, s-maxage=3600";
     static final String ALLOWED_METHODS = "GET, HEAD, OPTIONS";
 
     /** A request the API refuses, with its HTTP status and a message for the caller. */
@@ -62,12 +71,19 @@ public final class VisitsApi {
     private final SiteRegistry sites;
     private final Supplier<Instant> clock;
     private final String beacon;
+    private final String readingBeacon;
+    /** Finished days never change: those already read, by partition key. */
+    private final Map<String, List<VisitsStore.Numbers>> finishedReading = new ConcurrentHashMap<>();
+    private final Map<String, List<VisitsStore.Row>> finishedRows = new ConcurrentHashMap<>();
+    static final int MOST_FINISHED = 600;
+    static final int MOST_ROWS_REMEMBERED = 2_000;
 
     public VisitsApi(VisitsStore store, Supplier<Instant> clock) {
         this.store = store;
         this.clock = clock;
         this.sites = new SiteRegistry(store, clock);
         this.beacon = resource("/visits.js");
+        this.readingBeacon = resource("/reading.js");
     }
 
     /** The site registry (for tests and for a forced refresh). */
@@ -110,9 +126,9 @@ public final class VisitsApi {
         return switch (route) {
             case "/hit" -> cors(fromOrigin, origin, hit(fromOrigin, headers, query));
             case "/stats" -> cors(fromOrigin, origin, refusable(() -> stats(fromOrigin, origin, query)));
-            case "/visits.js" -> new Response(200, Map.of(
-                "content-type", "text/javascript; charset=utf-8",
-                "cache-control", "public, max-age=3600"), beacon);
+            case "/read" -> cors(fromOrigin, origin, read(fromOrigin, headers, query));
+            case "/visits.js" -> script(beacon);
+            case "/reading.js" -> script(readingBeacon);
             case "/health" -> new Response(200, Map.of("content-type", "text/plain", "cache-control", "no-store"), "ok");
             case "/help", "/", "" -> new Response(200, Map.of(
                 "content-type", "application/json; charset=utf-8",
@@ -140,42 +156,196 @@ public final class VisitsApi {
         return new Response(204, Map.of("cache-control", "no-store"), "");
     }
 
-    private Response stats(Optional<Site> fromOrigin, String origin, Map<String, String> query) {
-        List<String> unknown = query.keySet().stream().filter(k -> !STATS_PARAMS.contains(k)).sorted().toList();
-        if (!unknown.isEmpty()) {
-            throw new Refusal(400, "unknown parameter(s): " + String.join(", ", unknown) + " (/stats takes days, site)");
+    /** Always 204: a beacon that makes no sense, a robot or an unknown site is not counted. */
+    private Response read(Optional<Site> site, Map<String, String> headers, Map<String, String> query) {
+        Response done = new Response(204, Map.of("cache-control", "no-store"), "");
+        if (site.isEmpty() || Visitor.isBot(headers.get("user-agent"))) {
+            return done;
         }
+        Site s = site.get();
+        String key = s.readingKey(s.today(clock.get()));
+        if (query.containsKey("g")) {
+            String followed = Reading.linkKey(query.get("p"), query.get("l"), query.get("g"));
+            if (followed != null) {
+                store.add(key, followed, Map.of("n", 1L));
+            }
+            return done;
+        }
+        String item = Reading.sortKey(query.get("p"), query.get("l"), query.get("k"));
+        Map<String, Long> numbers = Reading.numbers(query.get("t"), query.get("s"));
+        if (item != null && !numbers.isEmpty()) {
+            store.add(key, item, numbers);
+        }
+        return done;
+    }
+
+    /** The ids of all registered sites. */
+    public List<String> siteIds() {
+        return sites.ids();
+    }
+
+    /**
+     * The numbers of a site as files for its readers, by name. Called by the schedule of infra/visits-api.yaml, never by a
+     * request, so readers and robots cannot make the service count anything.
+     * <ul>
+     *   <li>{@code totals.json}: page views today, in 7 and 30 days and of all time, for a line on every page;</li>
+     *   <li>{@code summary-<days>.json}: page views per day, page, place, device and so on;</li>
+     *   <li>{@code pages-<days>.json}: the same for every page apart;</li>
+     *   <li>{@code reading-<days>.json}: reading times per page and section.</li>
+     * </ul>
+     */
+    public Map<String, String> ready(String siteId) {
+        Site s = sites.byId(siteId).orElseThrow();
+        Instant now = clock.get();
+        LocalDate today = s.today(now);
+        Map<String, String> files = new LinkedHashMap<>();
+        files.put("totals.json", Json.write(totals(s, now)));
+        List<LocalDate> all = lastDays(today, MAX_DAYS);
+        List<List<VisitsStore.Row>> rows = SideBySide.read(all, day -> rowsOf(s, day, today));
+        for (int days : PERIODS) {
+            Map<String, Object> body = head(s, now, days);
+            Summary summary = new Summary(Summary.MOST);
+            Map<String, Summary> perPage = new TreeMap<>();
+            for (int i = days - 1; i >= 0; i--) {
+                summary.add(all.get(i), rows.get(i));
+            }
+            summary.writeTo(body);
+            files.put("summary-" + days + ".json", Json.write(body));
+
+            Set<String> pages = summary.mostRead(Summary.MOST_PAGES_APART);
+            for (int i = days - 1; i >= 0; i--) {
+                Map<String, List<VisitsStore.Row>> byPage = new HashMap<>();
+                for (VisitsStore.Row row : rows.get(i)) {
+                    byPage.computeIfAbsent(Visitor.parts(row.sortKey())[8], k -> new ArrayList<>()).add(row);
+                }
+                for (String page : pages) {
+                    perPage.computeIfAbsent(page, k -> new Summary(Summary.MOST_OF_A_PAGE))
+                        .add(all.get(i), byPage.getOrDefault(page, List.of()));
+                }
+            }
+            Map<String, Object> apart = new LinkedHashMap<>();
+            perPage.forEach((page, one) -> {
+                Map<String, Object> numbers = new LinkedHashMap<>();
+                one.writeTo(numbers);
+                numbers.remove("page");
+                numbers.remove("pages");
+                apart.put(page, numbers);
+            });
+            body = head(s, now, days);
+            body.put("apart", apart);
+            files.put("pages-" + days + ".json", Json.write(body));
+        }
+        reading(s, now, s.least()).forEach((name, body) -> files.put(name, Json.write(body)));
+        return files;
+    }
+
+    /** The reading times of this moment with nothing left out, for the owner: {@code reading-<days>.json}, by the schedule. */
+    public Map<String, String> freshReading(String siteId) {
+        Map<String, String> files = new LinkedHashMap<>();
+        reading(sites.byId(siteId).orElseThrow(), clock.get(), 1).forEach((name, body) -> files.put(name, Json.write(body)));
+        return files;
+    }
+
+    private Map<String, Map<String, Object>> reading(Site s, Instant now, int least) {
+        LocalDate today = s.today(now);
+        List<List<VisitsStore.Numbers>> all = SideBySide.read(lastDays(today, MAX_DAYS), day -> readingOf(s, day, today));
+        Map<String, Map<String, Object>> files = new LinkedHashMap<>();
+        for (int days : PERIODS) {
+            Map<String, Object> body = head(s, now, days);
+            body.put("least", least);
+            body.put("pages", Reading.pages(all.subList(0, days), least));
+            files.put("reading-" + days + ".json", body);
+        }
+        return files;
+    }
+
+    private Map<String, Object> totals(Site s, Instant now) {
+        LocalDate today = s.today(now);
+        TreeMap<LocalDate, Long> perDay = Totals.perDay(store, s, today);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("site", s.id());
+        body.put("zone", s.zone().getId());
+        body.put("today", today.toString());
+        body.put("counted", now.truncatedTo(ChronoUnit.SECONDS).toString());
+        body.put("since", perDay.entrySet().stream().filter(e -> e.getValue() > 0).findFirst().map(e -> e.getKey().toString()).orElse(null));
+        Map<String, Object> views = new LinkedHashMap<>();
+        views.put("today", perDay.get(today));
+        views.put("days7", Totals.last(perDay, today, 7));
+        views.put("days30", Totals.last(perDay, today, 30));
+        views.put("all", Totals.sum(perDay));
+        body.put("views", views);
+        return body;
+    }
+
+    private List<VisitsStore.Numbers> readingOf(Site s, LocalDate day, LocalDate today) {
+        String pk = s.readingKey(day);
+        if (!day.isBefore(today.minusDays(1))) {
+            return store.numbers(pk);
+        }
+        if (finishedReading.size() > MOST_FINISHED) {
+            finishedReading.clear();
+        }
+        return finishedReading.computeIfAbsent(pk, store::numbers);
+    }
+
+    private List<VisitsStore.Row> rowsOf(Site s, LocalDate day, LocalDate today) {
+        String pk = s.dayKey(day);
+        List<VisitsStore.Row> known = finishedRows.get(pk);
+        if (known != null) {
+            return known;
+        }
+        List<VisitsStore.Row> rows = store.rows(pk);
+        if (day.isBefore(today.minusDays(1)) && rows.size() <= MOST_ROWS_REMEMBERED) {
+            if (finishedRows.size() > MOST_FINISHED) {
+                finishedRows.clear();
+            }
+            finishedRows.put(pk, rows);
+        }
+        return rows;
+    }
+
+    private Response stats(Optional<Site> fromOrigin, String origin, Map<String, String> query) {
+        known(query, STATS_PARAMS, "/stats");
         int days = days(query.get("days"));
         Site s = site(fromOrigin, origin, query.get("site"));
         LocalDate today = s.today(clock.get());
 
-        // One query per day, run side by side on virtual threads: 92 days take about as long as one.
-        List<List<Map<String, Object>>> perDay = new ArrayList<>(days);
-        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<List<Map<String, Object>>>> futures = new ArrayList<>(days);
-            for (int i = 0; i < days; i++) {
-                LocalDate day = today.minusDays(i);
-                futures.add(pool.submit(() -> rows(s, day)));
-            }
-            for (Future<List<Map<String, Object>>> f : futures) {
-                perDay.add(f.get());
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return error(503, "interrupted");
-        } catch (ExecutionException e) {
-            throw new IllegalStateException("reading the counters failed", e.getCause());
-        }
         List<Map<String, Object>> rows = new ArrayList<>();
-        perDay.forEach(rows::addAll);
+        SideBySide.read(lastDays(today, days), day -> rows(s, day)).forEach(rows::addAll);
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("site", s.id());
         body.put("zone", s.zone().getId());
         body.put("today", today.toString());
         body.put("days", days);
-        body.put("rows", rows);
-        return json(200, body, "public, max-age=120");
+        if (rows.size() > MAX_ROWS) {
+            body.put("all_rows", rows.size());   // the newest days are kept; the ready files have the sums of all
+        }
+        body.put("rows", rows.size() > MAX_ROWS ? rows.subList(0, MAX_ROWS) : rows);
+        return json(200, body, SHARED);
+    }
+
+    /** Today and the days before it, the newest first. */
+    private static List<LocalDate> lastDays(LocalDate today, int days) {
+        return IntStream.range(0, days).mapToObj(today::minusDays).toList();
+    }
+
+    private static Map<String, Object> head(Site s, Instant now, int days) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("site", s.id());
+        body.put("zone", s.zone().getId());
+        body.put("today", s.today(now).toString());
+        body.put("counted", now.truncatedTo(ChronoUnit.SECONDS).toString());
+        body.put("days", days);
+        return body;
+    }
+
+    private static void known(Map<String, String> query, Set<String> params, String path) {
+        List<String> unknown = query.keySet().stream().filter(k -> !params.contains(k)).sorted().toList();
+        if (!unknown.isEmpty()) {
+            throw new Refusal(400, "unknown parameter(s): " + String.join(", ", unknown) + " (" + path + " takes "
+                + String.join(", ", params.stream().sorted().toList()) + ")");
+        }
     }
 
     private List<Map<String, Object>> rows(Site site, LocalDate day) {
@@ -263,23 +433,41 @@ public final class VisitsApi {
         help.put("source", "https://github.com/krm-demo/ai-sites-visits");
         help.put("paths", List.of(
             path("/visits.js", Map.of(),
-                "the beacon: <script src=\"https://visits.krm-demo.org/visits.js\" defer></script>"),
+                "the beacon: <script src=\"https://visits.krm-demo.org/visits.js\" async></script>"),
             path("/hit", Map.of("l", "page language", "v", "site version", "p", "page path"),
                 "counts one page view for the site of the Origin header; always 204"),
             path("/stats", Map.of(
                     "days", "1-" + MAX_DAYS + ", default " + DEFAULT_DAYS,
                     "site", "site id, only without a registered Origin (reading by hand)"),
                 "{site, zone, today, days, rows:[{day, country, region, city, device, os, browser, lang, version, page, n, lat, lon}]}"),
+            path("/reading.js", Map.of(),
+                "measures how long each section of the page is on the screen, no cookies: "
+                    + "<script src=\"https://visits.krm-demo.org/reading.js\" async></script>"),
+            path("/read", Map.of("p", "page path", "l", "page language", "k", "key of the list of sections",
+                    "t", "seconds of the page, 0::95", "s", "seconds of the sections, 0::12,3::40",
+                    "g", "a link followed, instead of k, t and s"),
+                "adds to the sums of the page; always 204"),
+            path("/ready/SITE_ID/totals.json", Map.of(),
+                "{site, zone, today, counted, since, views:{today, days7, days30, all}}: page views, for a line on every page"),
+            path("/ready/SITE_ID/summary-DAYS.json", Map.of("DAYS", "7, 30 or " + MAX_DAYS),
+                "{site, zone, today, counted, days, total, by_day, pages, countries, cities, page:[[path, n]], country, "
+                    + "city:[{city, region, country, n, lat, lon}], device, os, browser, lang, version}"),
+            path("/ready/SITE_ID/pages-DAYS.json", Map.of("DAYS", "7, 30 or " + MAX_DAYS),
+                "{..., apart:{path: the numbers of summary-DAYS.json, of this page only}}"),
+            path("/ready/SITE_ID/reading-DAYS.json", Map.of("DAYS", "7, 30 or " + MAX_DAYS),
+                "{..., least, pages:[{page, lang, key, opens, median, sections:[{i, reached, median}], links:[[target, n]]}]}; "
+                    + "null instead of a number with fewer than least readers"),
             path("/health", Map.of(), "ok"),
             path("/help", Map.of(), "this answer")));
-        help.put("prefix", "every path also works under /api");
+        help.put("ready", "the files under /ready are counted once an hour, \"counted\" says when");
+        help.put("prefix", "every path but /ready also works under /api");
         Map<String, Object> errors = new LinkedHashMap<>();
         errors.put("format", "{\"error\":\"MESSAGE\",\"help\":\"/help\"}");
         errors.put("400", "/stats: days not 1-" + MAX_DAYS + ", an unknown parameter, no site, or a site other than the Origin's");
         errors.put("403", "a method other than GET, HEAD, OPTIONS: refused by CloudFront (HTML page, not JSON)");
         errors.put("404", "unknown path; /stats for an unknown site or an unregistered Origin");
         errors.put("500", "failure inside (e.g. DynamoDB); details only in the log");
-        errors.put("/hit", "always 204, whatever its parameters");
+        errors.put("/hit, /read", "always 204, whatever their parameters");
         help.put("errors", errors);
         return help;
     }
@@ -290,6 +478,12 @@ public final class VisitsApi {
         p.put("params", new TreeMap<>(params));
         p.put("answer", answer);
         return p;
+    }
+
+    private static Response script(String body) {
+        return new Response(200, Map.of(
+            "content-type", "text/javascript; charset=utf-8",
+            "cache-control", "public, max-age=3600"), body);
     }
 
     private static Response json(int status, Object body, String cache) {

@@ -51,8 +51,9 @@ Read `README.md` first: what the service does, the table layout, the API, how si
   paths, parameters or answer fields without updating README "API" and telling the owner.
 - Privacy: no IP address, no cookie, no other personal data. The site is taken from the `Origin` header, never from the
   query, for writes.
-- AWS account 560574854768, region us-east-1. Read-only commands are fine. Deploying (`scripts/deploy.sh`), registering
-  sites (`scripts/add-site.sh`) or any change to IAM, DynamoDB, Lambda, CloudFront, ACM or Route 53: ask the owner first.
+- AWS account 560574854768, region us-east-1. Read-only commands are fine. A merge to `main` deploys
+  (`.github/workflows/build.yml`): merge a change of `infra/` or of what the API answers only when the owner agreed to it. Nothing is
+  deployed by hand. `infra/github.yaml` (the rights of the deploy) is changed only by the owner.
 - Licence: Apache 2.0. New source files need no header, but `NOTICE` must stay.
 - README and other Markdown files describe only what exists now and what could be done next. No accounts of past
   discussions, considered-and-dropped options or "originally we thought" passages.

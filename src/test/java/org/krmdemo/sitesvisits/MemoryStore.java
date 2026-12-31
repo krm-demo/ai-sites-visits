@@ -7,7 +7,7 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** In-memory {@link VisitsStore} for tests. */
-final class MemoryStore implements VisitsStore {
+class MemoryStore implements VisitsStore {
 
     final List<Site> sites = new ArrayList<>();
     final Map<String, Map<String, Row>> counters = new ConcurrentHashMap<>();
@@ -30,7 +30,31 @@ final class MemoryStore implements VisitsStore {
     }
 
     @Override
-    public List<Row> rows(String pk) {
+    public synchronized List<Row> rows(String pk) {
+        rowReads++;
         return List.copyOf(counters.getOrDefault(pk, Map.of()).values());
+    }
+
+    final Map<String, Map<String, Map<String, Long>>> numbers = new ConcurrentHashMap<>();
+    int rowReads;
+    int numberReads;
+
+    @Override
+    public synchronized void add(String pk, String sk, Map<String, Long> add) {
+        Map<String, Long> item = numbers.computeIfAbsent(pk, k -> new TreeMap<>()).computeIfAbsent(sk, k -> new TreeMap<>());
+        add.forEach((name, n) -> item.merge(name, n, Long::sum));
+    }
+
+    @Override
+    public synchronized void set(String pk, String sk, Map<String, Long> values) {
+        numbers.computeIfAbsent(pk, k -> new TreeMap<>()).computeIfAbsent(sk, k -> new TreeMap<>()).putAll(values);
+    }
+
+    @Override
+    public synchronized List<Numbers> numbers(String pk) {
+        numberReads++;
+        List<Numbers> out = new ArrayList<>();
+        numbers.getOrDefault(pk, Map.of()).forEach((sk, values) -> out.add(new Numbers(sk, Map.copyOf(values))));
+        return out;
     }
 }
