@@ -1,0 +1,11 @@
+name: try
+on: { push: { branches: ['claude/check-from-a-page'] } }
+permissions: { contents: read }
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for p in ready/krm-demo.github.io/totals.json ready/krm-demo.org/totals.json ready/krm-demo.github.io/nothing.json; do
+            for o in https://krm-demo.github.io https://krm-demo.org; do echo "== $p from $o"; curl -s -D - -o /dev/null -H "Origin: $o" -H 'Accept-Encoding: br, gzip' "https://visits.krm-demo.org/$p"; done; done
+          echo "== stats"; curl -s -D - -o /dev/null -H "Origin: https://krm-demo.org" "https://visits.krm-demo.org/stats?days=92"
