@@ -3,15 +3,20 @@ on: { push: { branches: ['claude/check-from-a-page'] } }
 permissions: { contents: read }
 jobs:
   try:
-    strategy: { matrix: { u: ['krm-demo.github.io/krm-demo-org-site/reading.html','krm-demo.github.io/krm-demo-org-site/visits.html','krm-demo.org/visits.html'] } }
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "== ${{ matrix.u }}"
-          timeout 40 google-chrome --headless=new --disable-gpu --enable-logging=stderr --timeout=9000 --dump-dom "https://${{ matrix.u }}" > d.html 2> e.txt || true
-          echo "blocked: $(grep -ic 'blocked by CORS' e.txt)"; grep -i ":CONSOLE" e.txt | cut -c1-300 | head -4
-          python3 - <<'P'
-          import re
-          t=open('d.html').read(); t=re.sub(r'<script.*?</script>|<style.*?</style>|<svg.*?</svg>','',t,flags=re.S)
-          t=re.sub(r'\s+',' ',re.sub(r'<[^>]+>',' ',t)); i=t.find('Home'); print(t[max(0,i):i+900]); print('FOOT', t[-350:])
+          curl -s https://krm-demo.org/build-site.json | head -c 300; echo
+          for u in "" visits.html reading.html torricelli.ru.html hanging-chain.ru.html projects/torricelli/steiner3d.html reading-pages.json site-visits.js; do curl -s -o /dev/null -w "== %{http_code} %{time_total}s %{size_download} /$u\n" "https://krm-demo.org/$u"; done
+          see() { python3 - "$1" <<'P'
+          import re,sys
+          t=open('d.html').read(); f=re.search(r'id="site-visits".*?</div>',t,re.S); h=re.findall(r'<h1.*?</h1>',t,re.S)
+          c=lambda s: re.sub(r'\s+',' ',re.sub(r'<[^>]+>',' ',s))
+          print('==',sys.argv[1],'| h1:',c(h[0]) if h else None,'| length',len(t),'| switches',t.count('role="radio"'),'| foot:',c(f.group(0)) if f else None)
+          m=re.search(r'id="[vr]-counted">(.*?)<',t); print('   counted:',m and m.group(1),'| cards:',c(' '.join(re.findall(r'class="v-num[^>]*>.*?<',t)))[:200])
           P
+          }
+          for u in visits.html reading.html torricelli.ru.html; do
+            timeout 40 google-chrome --headless=new --disable-gpu --virtual-time-budget=12000 --dump-dom https://krm-demo.org/$u > d.html 2>/dev/null; see "normal $u"
+            s=$(date +%s%N); timeout 40 google-chrome --headless=new --disable-gpu --host-resolver-rules="MAP visits.krm-demo.org 127.0.0.1" --virtual-time-budget=12000 --dump-dom https://krm-demo.org/$u > d.html 2>/dev/null; see "blocked $u $(( ($(date +%s%N)-s)/1000000 )) ms"
+          done
