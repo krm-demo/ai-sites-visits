@@ -6,6 +6,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          for u in https://krm-demo.github.io/krm-demo-org-site/reading.html https://krm-demo.github.io/krm-demo-org-site/visits.html; do echo "== $u"
-          timeout 40 google-chrome --headless=new --disable-gpu --enable-logging=stderr --v=0 --timeout=9000 --dump-dom "$u" > d.html 2> e.txt || true
-          grep -i "console" e.txt | cut -c1-600; grep -o 'id="site-visits".*' d.html | cut -c1-400; grep -o 'id="v-counted">[^<]*\|id="r-counted">[^<]*\|id="v-cards">.\{0,300\}\|id="v-search">.\{0,300\}' d.html; done
+          U=https://visits.krm-demo.org/ready/krm-demo.github.io/totals.json; O='Origin: https://krm-demo.github.io'
+          UA='User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36'
+          for k in 1 2 3 4 5 6; do echo "== $k $(date +%T)"; curl -s -D - -o /dev/null -H "$O" $U | grep -iE "x-cache|pop|access|HTTP|age"; sleep 7; done
+          echo "== chrome-like"; curl -s -D - -o /dev/null -H "$O" -H "$UA" -H 'Sec-Fetch-Mode: cors' -H 'Sec-Fetch-Site: cross-site' -H 'Sec-Fetch-Dest: empty' -H 'Referer: https://krm-demo.github.io/' $U | grep -iE "x-cache|pop|access|HTTP|age"
+          echo "== no origin"; curl -s -D - -o /dev/null $U | grep -iE "x-cache|pop|access|HTTP|age|vary"
+          cat > p.html <<'H'
+          <body><script>(async()=>{for(const [n,o] of [['omit',{credentials:'omit'}],['plain',{}],['nostore',{cache:'no-store',credentials:'omit'}]]){let r;try{const x=await fetch('https://visits.krm-demo.org/ready/krm-demo.org/totals.json',o);r=x.status+' '+(await x.text()).slice(0,40)}catch(e){r=String(e)}document.body.append(n+': '+r+' ; ')}})()</script>
+          H
+          python3 -m http.server 8000 >/dev/null 2>&1 & sleep 1
+          google-chrome --headless=new --timeout=7000 --dump-dom http://localhost:8000/p.html 2>/dev/null | tail -3
