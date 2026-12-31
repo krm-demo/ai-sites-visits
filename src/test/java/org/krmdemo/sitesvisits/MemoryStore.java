@@ -50,6 +50,25 @@ class MemoryStore implements VisitsStore {
         numbers.computeIfAbsent(pk, k -> new TreeMap<>()).computeIfAbsent(sk, k -> new TreeMap<>()).putAll(values);
     }
 
+    int raises;
+
+    @Override
+    public synchronized void raise(String pk, String sk, String name, long number) {
+        raises++;
+        numbers.computeIfAbsent(pk, k -> new TreeMap<>()).computeIfAbsent(sk, k -> new TreeMap<>()).merge(name, number, Math::max);
+    }
+
+    final Map<String, String[]> randoms = new ConcurrentHashMap<>();
+
+    @Override
+    public synchronized String random(String pk, String day, String fresh) {
+        String[] kept = randoms.get(pk);
+        if (kept == null || kept[0].compareTo(day) < 0) {
+            randoms.put(pk, kept = new String[]{day, fresh});
+        }
+        return kept[1];
+    }
+
     @Override
     public synchronized List<Numbers> numbers(String pk) {
         numberReads++;

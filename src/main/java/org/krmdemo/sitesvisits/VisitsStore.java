@@ -16,6 +16,9 @@ import java.util.Map;
  *   <li>reading times: {@code pk = "<site id>#reading#<yyyy-mm-dd>"},
  *       {@code sk = "page|lang|key of the section list"}, many numbers (see {@link Reading}), and
  *       {@code sk = "page|lang|go|target"}, {@code n}: links followed.</li>
+ *   <li>different visitors: {@code pk = "<site id>#people"}, {@code sk = <yyyy-mm-dd>}, {@code u0}, {@code u1}, ... (see
+ *       {@link People}); {@code pk = "<site id>#random"}, {@code sk = "today"}, {@code day}, {@code random};</li>
+ *   <li>views of programs: {@code pk = "<site id>#programs"}, {@code sk = <yyyy-mm-dd>}, {@code robots}, {@code programs}.</li>
  * </ul>
  */
 public interface VisitsStore {
@@ -42,6 +45,12 @@ public interface VisitsStore {
 
     /** Sets the named numbers of one item. */
     void set(String pk, String sk, Map<String, Long> numbers);
+
+    /** Sets one named number of an item when it is higher than the one there. */
+    void raise(String pk, String sk, String name, long number);
+
+    /** The random text of a day: {@code fresh} for the first who asks that day, it takes the place of the day before. */
+    String random(String pk, String day, String fresh);
 
     /** All items of named numbers of one partition, in the order of their sort keys. */
     List<Numbers> numbers(String pk);

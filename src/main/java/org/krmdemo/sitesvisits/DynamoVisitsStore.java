@@ -12,6 +12,7 @@ import java.util.Set;
 
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
@@ -98,6 +99,35 @@ public final class DynamoVisitsStore implements VisitsStore {
             .expressionAttributeNames(names)
             .expressionAttributeValues(values)
             .build());
+    }
+
+    @Override
+    public void raise(String pk, String sk, String name, long number) {
+        when("attribute_not_exists(#n) OR #n < :n", "SET #n = :n", pk, sk, Map.of("#n", name),
+            Map.of(":n", AttributeValue.fromN(Long.toString(number))));
+    }
+
+    @Override
+    public String random(String pk, String day, String fresh) {
+        boolean first = when("attribute_not_exists(#d) OR #d < :d", "SET #d = :d, #r = :r", pk, "today",
+            Map.of("#d", "day", "#r", "random"), Map.of(":d", AttributeValue.fromS(day), ":r", AttributeValue.fromS(fresh)));
+        return first ? fresh : query(pk).get(0).get("random").s();
+    }
+
+    private boolean when(String condition, String change, String pk, String sk, Map<String, String> names, Map<String, AttributeValue> values) {
+        try {
+            db.updateItem(UpdateItemRequest.builder()
+                .tableName(table)
+                .key(Map.of("pk", AttributeValue.fromS(pk), "sk", AttributeValue.fromS(sk)))
+                .conditionExpression(condition)
+                .updateExpression(change)
+                .expressionAttributeNames(names)
+                .expressionAttributeValues(values)
+                .build());
+            return true;
+        } catch (ConditionalCheckFailedException e) {
+            return false;
+        }
     }
 
     @Override

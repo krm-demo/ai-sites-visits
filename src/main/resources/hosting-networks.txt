@@ -1,0 +1,22 @@
+# Networks (ASN) of companies that rent out computers. A browser there is almost always a program: people come from the
+# networks of their homes, offices and phones. Networks known for private browsing and VPN exits (Cloudflare, Akamai,
+# Fastly, M247, Datacamp, Leaseweb) are left out on purpose: people do come from there.
+14618 Amazon Web Services
+16509 Amazon Web Services
+15169 Google
+396982 Google Cloud
+8075 Microsoft
+31898 Oracle Cloud
+14061 DigitalOcean
+16276 OVH
+24940 Hetzner
+213230 Hetzner Cloud
+51167 Contabo
+12876 Scaleway
+20473 Vultr
+63949 Linode
+37963 Alibaba
+45102 Alibaba Cloud
+45090 Tencent
+132203 Tencent Cloud
+136907 Huawei Cloud

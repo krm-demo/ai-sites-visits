@@ -21,6 +21,13 @@ Parameters:
   CodeKey:
     Type: String
     Description: S3 key of the jar; a new key publishes a new Lambda version
+  RobotsKey:
+    Type: String
+    Description: S3 key of the zip with src/main/python/robots.py, in the same bucket
+  LogsBucket:
+    Type: String
+    Default: krm-demo-org-cf-logs-560574854768
+    Description: Access logs of krm-demo.org without IP addresses (stack krm-demo-org-visit-counter), for the robots by name
   WatchedDistributionId:
     Type: String
     Default: E3QPJMC44SZLZV
@@ -136,6 +143,29 @@ Resources:
 
   # Its own CloudFront: it adds the visitor's country, region, city, coordinates and device type
   # (CloudFront-Viewer-*, CloudFront-Is-*-Viewer headers), so the sites' own distributions need no change.
+  # What the counters may know of a request, ten headers and no more: where from, on what, and the network (ASN), which tells
+  # a program on a rented computer from a reader. X-Forwarded-For, the address, comes by itself; People.java says what is kept of it.
+  CountedHeaders:
+    Type: AWS::CloudFront::OriginRequestPolicy
+    Properties:
+      OriginRequestPolicyConfig:
+        Name: ai-sites-visits-counted-headers
+        CookiesConfig: { CookieBehavior: none }
+        QueryStringsConfig: { QueryStringBehavior: all }
+        HeadersConfig:
+          HeaderBehavior: whitelist
+          Headers:
+            - Origin
+            - User-Agent
+            - CloudFront-Is-Mobile-Viewer
+            - CloudFront-Is-Tablet-Viewer
+            - CloudFront-Viewer-ASN
+            - CloudFront-Viewer-City
+            - CloudFront-Viewer-Country
+            - CloudFront-Viewer-Country-Region-Name
+            - CloudFront-Viewer-Latitude
+            - CloudFront-Viewer-Longitude
+
   # /stats and the scripts are the same for every reader of a site. How long they are kept says the Lambda (Cache-Control); an error
   # says no-store. Origin is part of the key: it decides whose numbers they are.
   SharedAnswers:
@@ -181,7 +211,7 @@ Resources:
           CachedMethods: [GET, HEAD]
           Compress: true
           CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad          # Managed-CachingDisabled
-          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
+          OriginRequestPolicyId: !Ref CountedHeaders
         CacheBehaviors:
           # Ready files from the bucket: no Lambda, no table, readable from every site.
           - PathPattern: /ready/*
@@ -320,6 +350,16 @@ Resources:
                 Resource:
                   - !Sub '${Ready.Arn}/ready/*'
                   - !Sub arn:aws:s3:::${PrivateBucket}/krm-demo-org-tips/reading/*
+              # The robots: the logs of krm-demo.org to read, and what was counted from them so far.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: [!Sub 'arn:aws:s3:::${LogsBucket}', !GetAtt Ready.Arn]
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:aws:s3:::${LogsBucket}/AWSLogs/*
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub '${Ready.Arn}/state/*'
   Files:
     Type: AWS::Lambda::Function
     Properties:
@@ -371,6 +411,39 @@ Resources:
               put(env["PRIVATE"], "krm-demo-org-tips/reading/", count("fresh", "krm-demo.org")["files"], False, 30)
               if env["PREVIEW"] in sites:
                   put(env["READY"], f"ready/{env['PREVIEW']}/", count("ready", env["PREVIEW"])["files"], False, 30)
+  # Which robots open the pages, by name, from the access logs (src/main/python/robots.py).
+  Robots:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: ai-sites-visits-robots
+      Description: Counts the robots in the access logs of krm-demo.org, once an hour
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: robots.handler
+      MemorySize: 512
+      Timeout: 300
+      Role: !GetAtt FilesRole.Arn
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref RobotsKey
+      Environment:
+        Variables:
+          SITE: krm-demo.org
+          LOGS: !Ref LogsBucket
+          FOLDER: !Sub AWSLogs/${AWS::AccountId}/CloudFront/
+          READY: !Ref Ready
+  RobotsEveryHour:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: ai-sites-visits-robots
+      Description: The robots of krm-demo.org by name
+      ScheduleExpression: cron(32 * * * ? *)
+      Targets:
+        - { Id: robots, Arn: !GetAtt Robots.Arn }
+  RobotsMayRun:
+    Type: AWS::Lambda::Permission
+    Properties: { FunctionName: !Ref Robots, Action: 'lambda:InvokeFunction', Principal: events.amazonaws.com, SourceArn: !GetAtt RobotsEveryHour.Arn }
+
   # A run that failed is not repeated: the next one comes by itself.
   FilesOnce:
     Type: AWS::Lambda::EventInvokeConfig
@@ -391,7 +464,7 @@ Resources:
     Type: AWS::Events::Rule
     Properties:
       Name: ai-sites-visits-every-minute
-      Description: The fresh reading times for the owner, the files of the preview
+      Description: The numbers of this moment for the owner, the files of the preview
       ScheduleExpression: rate(1 minute)
       Targets:
         - { Id: files, Arn: !GetAtt Files.Arn, Input: '{"every": "minute"}' }
@@ -457,7 +530,7 @@ Outputs:
   ApiUrl:
     Value: !Sub 'https://${DomainName}'
   BeaconTag:
-    Value: !Sub '<script src="https://${DomainName}/visits.js" defer></script>'
+    Value: !Sub '<script src="https://${DomainName}/visits.js" async></script>'
   DistributionId:
     Value: !Ref Distribution
   FunctionUrl:
