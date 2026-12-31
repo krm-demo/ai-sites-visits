@@ -4,11 +4,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -146,14 +148,59 @@ public final class VisitsApi {
     }
 
     private Response hit(Optional<Site> site, Map<String, String> headers, Map<String, String> query) {
-        // Unknown origins (GitHub Pages previews, local files, other sites) and robots are not counted.
-        if (site.isEmpty() || Visitor.isBot(headers.get("user-agent"))) {
-            return new Response(204, Map.of("cache-control", "no-store"), "");
+        Response done = new Response(204, Map.of("cache-control", "no-store"), "");
+        if (site.isEmpty()) {   // local files, other sites
+            return done;
         }
         Site s = site.get();
+        LocalDate day = s.today(clock.get());
+        boolean robot = Visitor.isBot(headers.get("user-agent"));
+        if (robot || People.isProgram(headers)) {   // counted apart: not a view of a reader
+            store.add(s.programsKey(), day.toString(), Map.of(robot ? "robots" : "programs", 1L));
+            return done;
+        }
         Visitor v = Visitor.of(headers, query.get("l"), query.get("v"), query.get("p"));
-        store.increment(s.dayKey(s.today(clock.get())), v.sortKey(), v.lat(), v.lon());
-        return new Response(204, Map.of("cache-control", "no-store"), "");
+        store.increment(s.dayKey(day), v.sortKey(), v.lat(), v.lon());
+        person(s, day.toString(), headers);
+        return done;
+    }
+
+    private record DayRandom(String day, String random) {
+    }
+
+    private final Map<String, DayRandom> randoms = new ConcurrentHashMap<>();
+    /** The marks of the day known here, by site and day: most visits add nothing to them and need no write. */
+    private final Map<String, long[]> marks = new ConcurrentHashMap<>();
+
+    private void person(Site s, String day, Map<String, String> headers) {
+        DayRandom random = randoms.get(s.id());
+        if (random == null || !random.day().equals(day)) {
+            byte[] fresh = new byte[16];
+            new SecureRandom().nextBytes(fresh);
+            random = new DayRandom(day, store.random(s.randomKey(), day, HexFormat.of().formatHex(fresh)));
+            randoms.put(s.id(), random);
+            marks.keySet().removeIf(key -> key.startsWith(s.id() + "#"));
+        }
+        People.Mark mark = People.mark(random.random(), headers);
+        if (mark == null) {
+            return;
+        }
+        long[] known = marks.computeIfAbsent(s.dayKey(LocalDate.parse(day)), key -> new long[People.REGISTERS]);
+        if (known[mark.register()] < mark.zeros()) {
+            store.raise(s.peopleKey(), day, People.register(mark.register()), mark.zeros());
+            known[mark.register()] = mark.zeros();
+        }
+    }
+
+    /** Different visitors per day; days before this was counted are missing. */
+    private TreeMap<LocalDate, Long> people(Site s) {
+        TreeMap<LocalDate, Long> perDay = new TreeMap<>();
+        store.numbers(s.peopleKey()).forEach(day -> perDay.put(LocalDate.parse(day.sortKey()), People.estimate(day.values())));
+        return perDay;
+    }
+
+    private static long last(TreeMap<LocalDate, Long> perDay, LocalDate today, int days) {
+        return Totals.sum(perDay.tailMap(today.minusDays(days - 1L), true));
     }
 
     /** Always 204: a beacon that makes no sense, a robot or an unknown site is not counted. */
@@ -188,8 +235,10 @@ public final class VisitsApi {
      * The numbers of a site as files for its readers, by name. Called by the schedule of infra/visits-api.yaml, never by a
      * request, so readers and robots cannot make the service count anything.
      * <ul>
-     *   <li>{@code totals.json}: page views today, in 7 and 30 days and of all time, for a line on every page;</li>
-     *   <li>{@code summary-<days>.json}: page views per day, page, place, device and so on;</li>
+     *   <li>{@code totals.json}: page views today, in 7 and 30 days and of all time, and different visitors a day
+     *       ({@link People}) added up, for a line on every page;</li>
+     *   <li>{@code summary-<days>.json}: page views per day, page, place, device and so on; different visitors per day; views
+     *       that were left out because a robot or a program on a rented computer opened the page;</li>
      *   <li>{@code pages-<days>.json}: the same for every page apart;</li>
      *   <li>{@code reading-<days>.json}: reading times per page and section.</li>
      * </ul>
@@ -199,7 +248,9 @@ public final class VisitsApi {
         Instant now = clock.get();
         LocalDate today = s.today(now);
         Map<String, String> files = new LinkedHashMap<>();
-        files.put("totals.json", Json.write(totals(s, now)));
+        TreeMap<LocalDate, Long> people = people(s);
+        files.put("totals.json", Json.write(totals(s, now, people)));
+        List<VisitsStore.Numbers> programs = store.numbers(s.programsKey());
         List<LocalDate> all = lastDays(today, MAX_DAYS);
         List<List<VisitsStore.Row>> rows = SideBySide.read(all, day -> rowsOf(s, day, today));
         for (int days : PERIODS) {
@@ -210,6 +261,18 @@ public final class VisitsApi {
                 summary.add(all.get(i), rows.get(i));
             }
             summary.writeTo(body);
+            LocalDate first = today.minusDays(days - 1L);
+            Map<String, Object> visitors = new LinkedHashMap<>();
+            visitors.put("total", last(people, today, days));
+            visitors.put("since", people.isEmpty() ? null : people.firstKey().toString());
+            Map<String, Long> perDay = new LinkedHashMap<>();
+            people.tailMap(first, true).forEach((day, n) -> perDay.put(day.toString(), n));
+            visitors.put("by_day", perDay);
+            body.put("visitors", visitors);
+            for (String name : List.of("robots", "programs")) {
+                body.put(name, programs.stream().filter(day -> day.sortKey().compareTo(first.toString()) >= 0)
+                    .mapToLong(day -> day.values().getOrDefault(name, 0L)).sum());
+            }
             files.put("summary-" + days + ".json", Json.write(body));
 
             Set<String> pages = summary.mostRead(Summary.MOST_PAGES_APART);
@@ -259,7 +322,7 @@ public final class VisitsApi {
         return files;
     }
 
-    private Map<String, Object> totals(Site s, Instant now) {
+    private Map<String, Object> totals(Site s, Instant now, TreeMap<LocalDate, Long> people) {
         LocalDate today = s.today(now);
         TreeMap<LocalDate, Long> perDay = Totals.perDay(store, s, today);
         Map<String, Object> body = new LinkedHashMap<>();
@@ -274,6 +337,12 @@ public final class VisitsApi {
         views.put("days30", Totals.last(perDay, today, 30));
         views.put("all", Totals.sum(perDay));
         body.put("views", views);
+        Map<String, Object> visitors = new LinkedHashMap<>();
+        visitors.put("today", last(people, today, 1));
+        visitors.put("days7", last(people, today, 7));
+        visitors.put("days30", last(people, today, 30));
+        visitors.put("since", people.isEmpty() ? null : people.firstKey().toString());
+        body.put("visitors", visitors);
         return body;
     }
 

@@ -9,7 +9,7 @@ import java.util.Map;
 /**
  * What one page view tells about its visitor, taken from the request headers that CloudFront adds
  * ({@code CloudFront-Viewer-*}, {@code CloudFront-Is-*-Viewer}) and from the User-Agent.
- * No IP address and no cookie is read.
+ * No cookie is read; the address of the visitor only in {@link People}, which does not keep it.
  *
  * @param country two-letter country code, or "-"
  * @param region  region (state, province), or "-"
@@ -40,6 +40,8 @@ public record Visitor(String country, String region, String city, String device,
         new String[]{"iphone", "iOS"}, new String[]{"ipad", "iOS"}, new String[]{"android", "Android"},
         new String[]{"windows", "Windows"}, new String[]{"mac os", "macOS"}, new String[]{"cros", "ChromeOS"},
         new String[]{"linux", "Linux"});
+
+    private static final List<String> TV = List.of("smart-tv", "smarttv", "appletv", "googletv", "web0s", "hbbtv", "roku");
 
     // Order matters: Edge, Opera and others also say "chrome", Chrome also says "safari".
     private static final List<String[]> BROWSERS = List.of(
@@ -119,7 +121,8 @@ public record Visitor(String country, String region, String city, String device,
         if ("true".equals(headers.get("cloudfront-is-mobile-viewer"))) {
             return "mobile";
         }
-        if ("true".equals(headers.get("cloudfront-is-smarttv-viewer"))) {
+        String ua = headers.getOrDefault("user-agent", "").toLowerCase(Locale.ROOT);
+        if ("true".equals(headers.get("cloudfront-is-smarttv-viewer")) || TV.stream().anyMatch(ua::contains)) {
             return "tv";
         }
         return "desktop";

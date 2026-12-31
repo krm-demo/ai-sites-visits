@@ -23,6 +23,8 @@ jobs:
           cache: maven
       - name: Test the beacon scripts
         run: node --test src/test/js/*.test.js
+      - name: Test the robots' program
+        run: python3 -m unittest discover -s src/test/python -p '*_test.py'
       - name: Build and test
         run: mvn -B verify
       - name: Check the CloudFormation template

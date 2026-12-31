@@ -58,7 +58,8 @@ class TotalsAndReadingTest {
         views("2026-10-10", "/", 11);
         assertEquals("{\"site\":\"krm-demo.org\",\"zone\":\"America/New_York\",\"today\":\"2026-12-31\","
             + "\"counted\":\"2026-12-31T17:00:00Z\",\"since\":\"2026-10-10\","
-            + "\"views\":{\"today\":3,\"days7\":8,\"days30\":15,\"all\":26}}", file("totals.json"));
+            + "\"views\":{\"today\":3,\"days7\":8,\"days30\":15,\"all\":26},"
+            + "\"visitors\":{\"today\":0,\"days7\":0,\"days30\":0,\"since\":null}}", file("totals.json"));
         views("2026-12-31", "/", 1);
         views("2026-12-30", "/", 1);   // a view that came around midnight
         store.rowReads = 0;
@@ -180,7 +181,7 @@ class TotalsAndReadingTest {
         String first = file("reading-7.json");
         store.numberReads = 0;
         assertEquals(first, file("reading-7.json"));
-        assertEquals(3, store.numberReads, "today, yesterday and the list of totals");
+        assertEquals(5, store.numberReads, "today, yesterday, the list of totals, the visitors and the programs");
     }
 
     @Test

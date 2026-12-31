@@ -41,6 +41,21 @@ public record Site(String id, Set<String> origins, ZoneId zone, int least) {
         return id + "#totals";
     }
 
+    /** Partition key of the marks of different visitors, one item per day (see {@link People}). */
+    public String peopleKey() {
+        return id + "#people";
+    }
+
+    /** Partition key of the random number of the current day. */
+    public String randomKey() {
+        return id + "#random";
+    }
+
+    /** Partition key of the views that were no people's, one item per day: {@code robots}, {@code programs}. */
+    public String programsKey() {
+        return id + "#programs";
+    }
+
     /** Partition key of the reading times of one day. */
     public String readingKey(LocalDate day) {
         return id + "#reading#" + day;

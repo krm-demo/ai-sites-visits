@@ -7,7 +7,7 @@ Description: >-
 #   GitHub, main of krm-demo/ai-sites-visits -> Role: uploads the jar, asks CloudFormation to update the stack, registers sites
 #   CloudFormation                           -> StackRole: changes the parts of that stack; cannot delete the table or touch
 #                                               its data, the domain or the certificate
-#   the two Lambdas                          -> their own roles in infra/visits-api.yaml, never more than LambdaLimit
+#   the Lambdas                              -> their own roles in infra/visits-api.yaml, never more than LambdaLimit
 
 Parameters:
   DistributionId:
@@ -17,6 +17,9 @@ Parameters:
   PrivateBucket:
     Type: String
     Default: private-site-bucket-ocxbvgmg0xij
+  LogsBucket:
+    Type: String
+    Default: krm-demo-org-cf-logs-560574854768
   AlarmEmail:
     Type: String
     NoEcho: true
@@ -125,6 +128,7 @@ Resources:
                 Resource:
                   - !Sub arn:aws:lambda:us-east-1:${AWS::AccountId}:function:ai-sites-visits-api:*
                   - !Sub arn:aws:lambda:us-east-1:${AWS::AccountId}:function:ai-sites-visits-files
+                  - !Sub arn:aws:lambda:us-east-1:${AWS::AccountId}:function:ai-sites-visits-robots
               - Sid: LambdasWearTheirRoles
                 Effect: Allow
                 Action: iam:PassRole
@@ -208,20 +212,25 @@ Resources:
                   - cloudwatch:ListTagsForResource
                   - cloudwatch:PutMetricAlarm
                 Resource: !Sub arn:aws:cloudwatch:us-east-1:${AWS::AccountId}:alarm:ai-sites-visits-*
-              # AWS has no names for these, so "*": the cache rules of CloudFront (AWS refuses to delete one in use) and the
+              # AWS has no names for these, so "*": the cache and header rules of CloudFront (AWS refuses to delete one in use) and the
               # keys with which CloudFront opens the Lambda and the bucket.
               - Sid: WithoutNames
                 Effect: Allow
                 Action:
                   - cloudfront:CreateCachePolicy
                   - cloudfront:CreateOriginAccessControl
+                  - cloudfront:CreateOriginRequestPolicy
                   - cloudfront:DeleteCachePolicy
                   - cloudfront:DeleteOriginAccessControl
+                  - cloudfront:DeleteOriginRequestPolicy
                   - cloudfront:GetCachePolicy
                   - cloudfront:GetCachePolicyConfig
                   - cloudfront:GetOriginAccessControl
+                  - cloudfront:GetOriginRequestPolicy
+                  - cloudfront:GetOriginRequestPolicyConfig
                   - cloudfront:UpdateCachePolicy
                   - cloudfront:UpdateOriginAccessControl
+                  - cloudfront:UpdateOriginRequestPolicy
                 Resource: '*'
 
   # The most that the Lambdas may ever do, whatever infra/visits-api.yaml says. Only the owner changes it.
@@ -247,6 +256,16 @@ Resources:
             Resource:
               - !Sub arn:aws:s3:::ai-sites-visits-ready-${AWS::AccountId}/ready/*
               - !Sub arn:aws:s3:::${PrivateBucket}/krm-demo-org-tips/reading/*
+          # The robots by name: the access logs of krm-demo.org (no IP address in them), only to read.
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource: [!Sub 'arn:aws:s3:::${LogsBucket}', !Sub 'arn:aws:s3:::ai-sites-visits-ready-${AWS::AccountId}']
+          - Effect: Allow
+            Action: s3:GetObject
+            Resource: !Sub arn:aws:s3:::${LogsBucket}/AWSLogs/*
+          - Effect: Allow
+            Action: [s3:GetObject, s3:PutObject]
+            Resource: !Sub arn:aws:s3:::ai-sites-visits-ready-${AWS::AccountId}/state/*
 
   Alarms:
     Type: AWS::SNS::Topic

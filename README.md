@@ -25,7 +25,7 @@ Free to use under the [Apache License 2.0](LICENSE); please keep the [NOTICE](NO
 - **The site is the page's `Origin`** — the browser sets it, the query cannot choose it. Only registered origins are
   counted; local files and foreign pages are not. A preview, such as krm-demo.github.io,
   is a site of its own, so trying a page out does not raise the numbers of the real one.
-- **Robots** (by User-Agent) and automated browsers (`navigator.webdriver`) are not counted.
+- **People and programs** are counted apart: [who came](#people-and-robots).
 - **A day** is the site's own day: each site has its time zone.
 - **A version** is whatever the site calls its build (`v0.4.0.7`, a publish time): the beacon sends it, so the numbers
   show how many visitors, and which, saw each version.
@@ -71,7 +71,8 @@ Base URL: `https://visits.krm-demo.org` (the same paths also work under `/api/..
 | Header | Set by | Used for |
 |---|---|---|
 | `Origin` | the browser, on every `fetch` from a page to another domain (e.g. `https://krm-demo.org`) | **which site** `/hit` counts and `/stats` reads; whether `Access-Control-Allow-Origin` is sent back |
-| `User-Agent` | the browser | system, browser, robots (not counted) |
+| `User-Agent` | the browser | system, browser, robots |
+| `CloudFront-Viewer-ASN`, `X-Forwarded-For` | CloudFront | programs on rented computers; how many different visitors (the address is not kept) |
 | `CloudFront-Viewer-Country`, `-Country-Region-Name`, `-City`, `-Latitude`, `-Longitude` | CloudFront of `visits.krm-demo.org` | place |
 | `CloudFront-Is-Mobile-Viewer`, `-Tablet-Viewer`, `-SmartTV-Viewer` | CloudFront | device |
 
@@ -113,10 +114,11 @@ there are); the ready files have the sums of all of them. For a page, take the r
 
 | File | What is in it |
 |---|---|
-| `totals.json` | Page views today, in 7 and 30 days and of all time: small, for a line on every page |
+| `totals.json` | Page views today, in 7 and 30 days and of all time, different visitors: small, for a line on every page |
 | `summary-<days>.json` | Page views per day, page, country, city, device, system, browser, language and version |
 | `pages-<days>.json` | The same for each of the 100 most read pages apart |
 | `reading-<days>.json` | [Reading times](#reading-times) per page and section |
+| `robots-<days>.json` | [Robots by name](#people-and-robots), krm-demo.org only |
 
 Their size depends on how many pages and places there are, not on how many people came.
 
@@ -151,6 +153,32 @@ readers follow from the page.
            "sections":[{"i":0,"reached":119,"median":21},{"i":1,"reached":7,"median":null}],"links":[["/steiner3d.html",12]]}]}
 ```
 
+## People and robots
+
+Three kinds of guests, never mixed:
+
+- **People** are the page views of `/hit`: a browser ran the script, says nothing of being a robot and does not come from a
+  network that rents out computers ([`hosting-networks.txt`](src/main/resources/hosting-networks.txt)). A reader whose VPN
+  leaves such a network is lost; the networks known for VPN and private browsing are not on the list.
+- **Different visitors.** The pages of one visitor on one day are one visit. The address and the browser are mixed with a random number of
+  the day into a hash, and of the hash only one of 512 registers and a count of zeros is kept (HyperLogLog, `People`). So
+  the table says how many different visitors there were, about 5% off, but not who: there is no address, no hash and no list in it. The
+  random number is replaced every day, so a visitor of two days counts on both, and `visitors` of a week is the sum of its days.
+  An office behind one address with the same browser counts as one.
+- **Robots** rarely run scripts, so they are counted from the access logs of CloudFront, which have no IP address
+  ([`robots.py`](src/main/python/robots.py), once an hour): search engines, AI assistants and link previews by name. Anybody can
+  borrow a name, so `checked` says which part of the requests came from the network of the robot's owner; `null` where the
+  logs have no network (the field `asn`) or the owner's networks are not known for sure. `tools` are programs that say so
+  without a known name, `disguised` those that call themselves a browser on a rented computer.
+
+`summary-<days>.json` says in `robots` and `programs` how many calls of the script were left out for these reasons. Reading times
+need a hand that scrolls or touches, so programs hardly get into them.
+
+```json
+{"site":"krm-demo.org","counted":"2026-12-31T17:32:11Z","days":30,"since":"2026-11-19","networks":true,
+ "robots":[{"name":"Googlebot","kind":"search","n":412,"pages":36,"last":"2026-12-31","checked":0.98}],"tools":730,"disguised":214}
+```
+
 ## Code
 
 Package `org.krmdemo.sitesvisits`:
@@ -162,6 +190,7 @@ Package `org.krmdemo.sitesvisits`:
 | `Visitor` | Country/region/city/device from CloudFront headers; system and browser from the User-Agent; robots |
 | `SiteRegistry`, `Site` | Registered sites by origin and id, cached for 5 minutes; the site's day and key |
 | `Totals`, `Summary`, `Reading` | Totals per day, sums for a stats page, reading times |
+| `People` | Different visitors without a list of them; networks of programs |
 | `SideBySide` | Reads many days, five at a time over the same five connections |
 | `VisitsStore`, `DynamoVisitsStore` | The table: registry, `ADD n :1`, query of one day |
 | `Json` | Tiny JSON writer (no JSON library: a smaller jar starts faster) |
